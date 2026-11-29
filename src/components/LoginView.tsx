@@ -141,7 +141,7 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
           </div>
           <div>
             <h1 className="text-base font-bold text-[var(--ink)]">Access Pending Owner Approval</h1>
-            <p className="text-xs text-[var(--ink-muted)]">Ladli Beauty · Sikandra, Agra</p>
+            <p className="text-xs text-[var(--ink-muted)]">Orbit ERP · Ladli Beauty · Sikandra, Agra</p>
           </div>
         </div>
         <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
@@ -173,10 +173,10 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
         </div>
         <div>
           <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-            Ladli Beauty · Retail ERP
+            Orbit ERP
           </h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            Sikandra, Agra · Cosmetics, Jewellery &amp; Bridal Studio
+            Ladli Beauty · Sikandra, Agra · Cosmetics, Jewellery &amp; Bridal Studio
           </p>
         </div>
       </div>

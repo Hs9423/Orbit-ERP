@@ -18,6 +18,15 @@ export interface StaffInviteRecord {
   active: boolean;
 }
 
+export interface CreatedAccountResult {
+  uid: string;
+  username: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  monthlyTarget: number;
+}
+
 export type LabelCodeType = 'barcode' | 'qr';
 
 export interface StoreConfig {
@@ -282,6 +291,11 @@ export interface FinanceOpening {
   vault: number;
 }
 
+export interface FinanceBudgetConfig {
+  monthlyLimit: number;
+  categoryLimits: Record<string, number>;
+}
+
 export interface FinanceTx {
   id: string;
   date: string;
@@ -402,6 +416,7 @@ export type TabId =
   | 'payments'
   | 'capital'
   | 'vault'
+  | 'whatsapp'
   | 'staffMgmt'
   | 'activity'
   | 'dbViewer'

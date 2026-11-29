@@ -23,6 +23,8 @@ import {
   Trash2,
   Gift,
   ShoppingBag,
+  MessageCircle,
+  Send,
 } from 'lucide-react';
 import type {
   CartLine,
@@ -57,6 +59,13 @@ import {
 } from '../lib/db';
 import { printCustomerReceipt } from '../lib/print';
 import { useVoiceInput } from '../lib/voice';
+import {
+  buildWaMeUrl,
+  cleanWhatsAppDigits,
+  fetchWaStatus,
+  formatPosReceiptMessage,
+  sendWaDirectMessage,
+} from '../lib/whatsapp';
 
 interface PosViewProps {
   user: UserSession;
@@ -130,6 +139,10 @@ export function PosView({
 
   const [showParked, setShowParked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [waConnected, setWaConnected] = useState(false);
+  const [autoSendWa, setAutoSendWa] = useState(false);
+  const [waSendBusy, setWaSendBusy] = useState(false);
+  const [waSentDirect, setWaSentDirect] = useState(false);
 
   const [lastBillResult, setLastBillResult] = useState<{
     billNo: string;
@@ -148,6 +161,7 @@ export function PosView({
     upi: number;
     changeDue?: number;
     waLink: string;
+    waText: string;
   } | null>(null);
 
   const [cardInputs, setCardInputs] = useState<Record<string, { qty: string; rate: string }>>({});
@@ -165,8 +179,11 @@ export function PosView({
   const [quickCustPhone, setQuickCustPhone] = useState('');
   const [quickSubmitting, setQuickSubmitting] = useState(false);
 
-  // Real-time Firestore subscriptions
+  // Real-time Firestore subscriptions & WhatsApp connection check
   useEffect(() => {
+    fetchWaStatus()
+      .then((s) => setWaConnected(s.status === 'connected'))
+      .catch(() => setWaConnected(false));
     setLoadingCatalog(true);
     const unsubProd = subscribeStoreCollection<Product>(
       'products',
@@ -609,18 +626,25 @@ export function PosView({
       playBeep(1320, 0.18);
       onToast(`Bill ${saved.billNo} saved to Firestore`);
 
-      const cleanPh = salePayload.customerPhone.replace(/[^0-9]/g, '');
-      const itemsTxt = salePayload.lines
-        .map((l) => `• ${l.name} × ${l.qty} = ₹${l.qty * l.price}`)
-        .join('\n');
-      const discountLine = totalDiscount > 0 ? `\n*Discount / Credit:* -${money(totalDiscount)}` : '';
-      const waText = encodeURIComponent(
-        `Namaste ${salePayload.customerName || 'Customer'}!\nThank you for shopping at *${cfg.name}*.\n\n*Bill No:* ${saved.billNo}\n${itemsTxt}${discountLine}\n*Total Paid:* ${money(
-          billTotal
-        )}\n*Address:* ${cfg.address}\n*Instagram:* ${cfg.instagram}`
-      );
-      const waLink = cleanPh ? `https://api.whatsapp.com/send?phone=91${cleanPh}&text=${waText}` : '';
+      const waMessageText = formatPosReceiptMessage({
+        store: cfg,
+        billNo: saved.billNo,
+        date: saved.date,
+        customerName: salePayload.customerName,
+        lines: salePayload.lines.map((l) => ({
+          name: l.name,
+          qty: l.qty,
+          total: Number((l.qty * l.price).toFixed(2)),
+        })),
+        discount: totalDiscount,
+        totalPaid: billTotal,
+        cashPaid: cashNum,
+        upiPaid: upiNum,
+      });
+      const waLink = buildWaMeUrl(salePayload.customerPhone, waMessageText);
+      const hasValidPhone = cleanWhatsAppDigits(salePayload.customerPhone).length >= 10;
 
+      setWaSentDirect(false);
       setLastBillResult({
         billNo: saved.billNo,
         date: saved.date,
@@ -645,7 +669,25 @@ export function PosView({
         upi: upiNum,
         changeDue: changeDue > 0 ? changeDue : undefined,
         waLink,
+        waText: waMessageText,
       });
+
+      if (autoSendWa && waConnected && hasValidPhone) {
+        setWaSendBusy(true);
+        sendWaDirectMessage({
+          phone: salePayload.customerPhone,
+          message: waMessageText,
+          context: `POS Bill ${saved.billNo}`,
+        })
+          .then(() => {
+            setWaSentDirect(true);
+            onToast(`WhatsApp bill sent directly to ${salePayload.customerPhone}`);
+          })
+          .catch((err) => {
+            onToast(err instanceof Error ? err.message : 'Direct WhatsApp bill send failed');
+          })
+          .finally(() => setWaSendBusy(false));
+      }
 
       setBill([]);
       setCustomerName('');
@@ -685,6 +727,8 @@ export function PosView({
     billTotal,
     billSubtotal,
     changeDue,
+    autoSendWa,
+    waConnected,
   ]);
 
   // POS keyboard shortcuts: F2 focus search, F9 complete bill, Escape close overlays
@@ -761,14 +805,26 @@ export function PosView({
       playBeep(1320, 0.18);
       onToast(`Quick Sale ${saved.billNo} logged as Miscellaneous (${money(saved.amount)})`);
 
-      const cleanPh = quickCustPhone.replace(/[^0-9]/g, '');
-      const waText = encodeURIComponent(
-        `Namaste ${quickCustName.trim() || 'Customer'}!\nThank you for shopping at *${cfg.name}*.\n\n*Bill No:* ${saved.billNo}\n• ${saved.itemName} (Miscellaneous) = ₹${saved.amount}\n*Total Paid:* ${money(
-          saved.amount
-        )}\n*Address:* ${cfg.address}`
-      );
-      const waLink = cleanPh ? `https://api.whatsapp.com/send?phone=91${cleanPh}&text=${waText}` : '';
+      const waMessageText = formatPosReceiptMessage({
+        store: cfg,
+        billNo: saved.billNo,
+        date: saved.date,
+        customerName: quickCustName.trim(),
+        lines: [
+          {
+            name: `${saved.itemName} (Misc)`,
+            qty: 1,
+            total: saved.amount,
+          },
+        ],
+        totalPaid: saved.amount,
+        cashPaid: quickCashVal,
+        upiPaid: quickUpiVal,
+      });
+      const waLink = buildWaMeUrl(quickCustPhone, waMessageText);
+      const hasValidPhone = cleanWhatsAppDigits(quickCustPhone).length >= 10;
 
+      setWaSentDirect(false);
       setLastBillResult({
         billNo: saved.billNo,
         date: saved.date,
@@ -791,7 +847,25 @@ export function PosView({
         cash: quickCashVal,
         upi: quickUpiVal,
         waLink,
+        waText: waMessageText,
       });
+
+      if (autoSendWa && waConnected && hasValidPhone) {
+        setWaSendBusy(true);
+        sendWaDirectMessage({
+          phone: quickCustPhone.trim(),
+          message: waMessageText,
+          context: `Quick Sale ${saved.billNo}`,
+        })
+          .then(() => {
+            setWaSentDirect(true);
+            onToast(`WhatsApp bill sent directly to ${quickCustPhone.trim()}`);
+          })
+          .catch((err) => {
+            onToast(err instanceof Error ? err.message : 'Direct WhatsApp bill send failed');
+          })
+          .finally(() => setWaSendBusy(false));
+      }
 
       setQuickOpen(false);
     } catch (err) {
@@ -850,15 +924,60 @@ export function PosView({
               <Printer className="h-3.5 w-3.5" />
               Print A4 Bill
             </button>
-            {lastBillResult.waLink && (
-              <a
-                href={lastBillResult.waLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#25d366] px-3 py-1.5 font-semibold text-neutral-950"
-              >
-                Send Receipt on WhatsApp
-              </a>
+            {cleanWhatsAppDigits(lastBillResult.customerPhone).length >= 10 && (
+              <>
+                <button
+                  type="button"
+                  disabled={waSendBusy || waSentDirect}
+                  onClick={async () => {
+                    if (!waConnected) {
+                      onToast('WhatsApp Web not linked — ask Owner to connect in WhatsApp Web tab.');
+                      return;
+                    }
+                    setWaSendBusy(true);
+                    try {
+                      await sendWaDirectMessage({
+                        phone: lastBillResult.customerPhone,
+                        message: lastBillResult.waText,
+                        context: `POS Bill ${lastBillResult.billNo}`,
+                      });
+                      setWaSentDirect(true);
+                      onToast(`Bill ${lastBillResult.billNo} sent directly via WhatsApp Web`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Direct WhatsApp send failed');
+                    } finally {
+                      setWaSendBusy(false);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-white ${
+                    waSentDirect
+                      ? 'bg-emerald-700'
+                      : waConnected
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-neutral-600'
+                  } disabled:opacity-75`}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {waSendBusy
+                    ? 'Sending Bill…'
+                    : waSentDirect
+                      ? 'Sent via WhatsApp Web'
+                      : waConnected
+                        ? 'Send Direct (WhatsApp Web)'
+                        : 'WhatsApp Web Offline'}
+                </button>
+                {lastBillResult.waLink && (
+                  <a
+                    href={lastBillResult.waLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ok)] bg-[var(--surface)] px-3 py-1.5 font-semibold text-[var(--ink)]"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                    Open wa.me Link
+                  </a>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1573,6 +1692,19 @@ export function PosView({
                   />
                 </div>
               </div>
+              {waConnected && cleanWhatsAppDigits(customerPhone).length >= 10 && (
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    Auto-send bill via WhatsApp Web after checkout
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={autoSendWa}
+                    onChange={(e) => setAutoSendWa(e.target.checked)}
+                  />
+                </label>
+              )}
 
               {matchedCustomer && (
                 <div className="space-y-1.5 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] p-2.5 text-[11px]">

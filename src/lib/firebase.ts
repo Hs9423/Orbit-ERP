@@ -1,12 +1,47 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createPrimaryFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createPrimaryFirestore();
 export const auth = getAuth(app);
+
+export function getProvisioningAuthAndDb() {
+  const appName = 'ownerProvisioner';
+  const secApp = getApps().some((a) => a.name === appName)
+    ? getApp(appName)
+    : initializeApp(firebaseConfig, appName);
+  return {
+    secAuth: getAuth(secApp),
+    secDb: getFirestore(secApp, firebaseConfig.firestoreDatabaseId),
+  };
+}
 
 export const STORE_ID = 'ladli_agra';
 export const BOOTSTRAP_OWNER_EMAIL = 'himanshu9423@gmail.com';

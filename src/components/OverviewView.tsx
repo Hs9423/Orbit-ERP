@@ -49,6 +49,7 @@ import {
   subscribeOwnerCollection,
   subscribeStoreCollection,
 } from '../lib/db';
+import { fetchWaStatus, sendWaDirectMessage } from '../lib/whatsapp';
 
 interface OverviewViewProps {
   user: UserSession;
@@ -96,6 +97,14 @@ export function OverviewView({
   const [opening, setOpening] = useState<FinanceOpening | null>(null);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
+  const [waConnected, setWaConnected] = useState(false);
+  const [sentWishIds, setSentWishIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetchWaStatus()
+      .then((s) => setWaConnected(s.status === 'connected'))
+      .catch(() => setWaConnected(false));
+  }, []);
 
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartInstanceRef = useRef<Chart | null>(null);
@@ -832,15 +841,40 @@ export function OverviewView({
                     <span className="text-[var(--ink-muted)]">({when} · {item.mmdd})</span>
                   </div>
                   {waHref && (
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:border-emerald-500 dark:text-emerald-400"
-                    >
-                      <MessageCircle className="h-3 w-3" />
-                      Send Wish
-                    </a>
+                    <div className="flex items-center gap-1.5">
+                      {waConnected && (
+                        <button
+                          type="button"
+                          disabled={sentWishIds.includes(item.id)}
+                          onClick={async () => {
+                            try {
+                              await sendWaDirectMessage({
+                                phone: item.phone,
+                                message: wishMsg,
+                                context: `${item.occasion} Wish`,
+                              });
+                              setSentWishIds((prev) => [...prev, item.id]);
+                              onToast(`Sent ${item.occasion} wish directly to ${item.name}`);
+                            } catch (err) {
+                              onToast(err instanceof Error ? err.message : 'Direct send failed');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          {sentWishIds.includes(item.id) ? 'Sent' : 'Send Direct'}
+                        </button>
+                      )}
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:border-emerald-500 dark:text-emerald-400"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        {waConnected ? 'wa.me' : 'Send Wish'}
+                      </a>
+                    </div>
                   )}
                 </div>
               );

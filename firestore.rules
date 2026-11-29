@@ -76,7 +76,8 @@ service cloud.firestore {
         && existing().storeId == 'ladli_agra'
         && (
           isVerifiedEmailOwner()
-          || (existing().accessEmails is list && request.auth.token.email.lower() in existing().accessEmails)
+          || isAdmin()
+          || (request.auth.token.email is string && request.auth.token.email.lower() in existing().accessEmails)
         );
     }
 
@@ -86,7 +87,7 @@ service cloud.firestore {
         && (
           isVerifiedEmailOwner()
           || isAdmin()
-          || (existing().ownerUid is string && existing().ownerUid == request.auth.uid)
+          || existing().ownerUid == request.auth.uid
         );
     }
 
@@ -449,6 +450,18 @@ service cloud.firestore {
         && data.updatedByUid is string && data.updatedByUid.size() <= 128;
     }
 
+    function isValidBudgetsConfig(data) {
+      return data.keys().hasAll(['storeId', 'monthlyLimit', 'categoryLimits', 'ownerUid', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'monthlyLimit', 'categoryLimits', 'ownerUid', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.storeId == 'ladli_agra'
+        && data.monthlyLimit is number && data.monthlyLimit >= 0
+        && data.categoryLimits is map
+        && data.categoryLimits.size() <= 16
+        && data.categoryLimits.keys().hasOnly(['Rent', 'Electricity', 'Packaging', 'Salaries', 'Tea & Snacks', 'Transport', 'Display & Props', 'General / Other'])
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.updatedByUid is string && data.updatedByUid.size() <= 128;
+    }
+
     function isValidOwnerProfile(data) {
       return data.keys().hasAll(['storeId', 'name', 'phone', 'email', 'address', 'pan', 'notes', 'ownerUid', 'updatedByUid', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['storeId', 'name', 'phone', 'email', 'address', 'pan', 'notes', 'ownerUid', 'updatedByUid', 'createdAt', 'updatedAt'])
@@ -573,8 +586,8 @@ service cloud.firestore {
         && (
           isVerifiedEmailOwner()
           || isAdmin()
-          || (existing().ownerUid is string && existing().ownerUid == request.auth.uid)
-          || (existing().uid is string && existing().uid == request.auth.uid)
+          || existing().ownerUid == request.auth.uid
+          || existing().uid == request.auth.uid
         );
       allow create: if isSignedIn()
         && isValidId(userId)
@@ -962,6 +975,7 @@ service cloud.firestore {
         && (
           (configId == 'opening' && isValidOpeningConfig(incoming()))
           || (configId == 'owner' && isValidOwnerProfile(incoming()))
+          || (configId == 'budgets' && isValidBudgetsConfig(incoming()))
         );
       allow update: if isAdmin()
         && isValidId(configId)
@@ -971,6 +985,7 @@ service cloud.firestore {
         && (
           (configId == 'opening' && isValidOpeningConfig(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'drawer', 'bank', 'upi', 'vault', 'ownerUid', 'updatedByUid', 'updatedAt']))
           || (configId == 'owner' && isValidOwnerProfile(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'address', 'pan', 'notes', 'ownerUid', 'updatedByUid', 'updatedAt']))
+          || (configId == 'budgets' && isValidBudgetsConfig(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['monthlyLimit', 'categoryLimits', 'ownerUid', 'updatedByUid', 'updatedAt']))
         );
       allow delete: if false;
     }

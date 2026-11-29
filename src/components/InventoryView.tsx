@@ -50,7 +50,7 @@ import {
   updateProductDb,
   updateTagQueueCopiesDb,
 } from '../lib/db';
-import { printBulkLabels } from '../lib/print';
+import { downloadBulkLabelsPdf, printBulkLabels } from '../lib/print';
 import { useVoiceInput } from '../lib/voice';
 
 interface InventoryViewProps {
@@ -167,6 +167,7 @@ export function InventoryView({
   } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   useEffect(() => {
     if (initialSearch) setSearchFilter(initialSearch);
@@ -1222,23 +1223,58 @@ export function InventoryView({
                   </div>
                 ))}
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <button
                   type="button"
-                  onClick={() => printBulkLabels(tagQueue, false)}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)]"
+                  disabled={pdfBusy}
+                  onClick={async () => {
+                    setPdfBusy(true);
+                    try {
+                      const file = await downloadBulkLabelsPdf(tagQueue);
+                      onToast(`A4 PDF saved: ${file}`);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Failed to create A4 PDF');
+                    } finally {
+                      setPdfBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {pdfBusy ? 'Building PDF…' : `Save A4 as PDF (${totalQueuedLabels})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await printBulkLabels(tagQueue, false);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Unable to start A4 print');
+                    }
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--surface)] px-4 py-2 text-xs font-bold text-[var(--accent)] hover:bg-[var(--accent-soft)]"
                 >
                   <Printer className="h-4 w-4" />
-                  Create A4 Grouped Sheet ({totalQueuedLabels} codes)
+                  Direct Print A4 Sheet
                 </button>
                 <button
                   type="button"
-                  onClick={() => printBulkLabels(tagQueue, true)}
+                  onClick={async () => {
+                    try {
+                      await printBulkLabels(tagQueue, true);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Unable to start thermal print');
+                    }
+                  }}
                   className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 py-2 text-xs font-bold text-[var(--ink)] hover:border-[var(--accent)]"
                 >
-                  Print Thermal Labels Individually
+                  <Tag className="h-4 w-4" />
+                  Thermal Labels (50×35mm)
                 </button>
               </div>
+              <p className="mt-2 text-[11px] text-[var(--ink-muted)]">
+                Tip: Use <b>Save A4 as PDF</b> for instant download on any device, or <b>Direct Print A4 Sheet</b> for your printer / browser print dialog.
+              </p>
             </>
           )}
         </div>

@@ -1,7 +1,8 @@
 import JsBarcode from 'jsbarcode';
+import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import type { BridalBooking, StoreConfig, TagQueueItem } from '../types/erp';
-import { DEFAULT_STORE_CONFIG, STORE_CONFIG } from './storage';
+import { DEFAULT_STORE_CONFIG, STORE_CONFIG, localISODate } from './storage';
 
 const escHtml = (s: unknown): string =>
   String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] || c));
@@ -16,56 +17,172 @@ function getStoreCfg(override?: Partial<StoreConfig>): StoreConfig {
   return { ...activeStoreConfig, ...(override || {}) };
 }
 
-function printHtmlDocument(html: string): void {
-  const iframe = document.createElement('iframe');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  iframe.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(iframe);
+const PRINT_STAGE_ID = 'orbit-print-stage';
+const PRINT_STYLE_ID = 'orbit-print-style';
+const PRINT_OVERRIDE_ID = 'orbit-print-media-override';
 
-  const doc = iframe.contentDocument || iframe.contentWindow?.document;
-  if (!doc || !iframe.contentWindow) {
-    iframe.remove();
-    return;
+function cleanupPrintStage(previousTitle: string): void {
+  const stage = document.getElementById(PRINT_STAGE_ID);
+  if (stage) stage.remove();
+  const styleEl = document.getElementById(PRINT_STYLE_ID);
+  if (styleEl) styleEl.remove();
+  const overrideEl = document.getElementById(PRINT_OVERRIDE_ID);
+  if (overrideEl) overrideEl.remove();
+  if (previousTitle && document.title !== previousTitle) {
+    document.title = previousTitle;
   }
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  const cleanup = () => {
-    setTimeout(() => {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 1000);
-  };
-
-  setTimeout(() => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      cleanup();
-    }
-  }, 450);
 }
 
-async function generateCodeDataUrl(id: string, type: 'barcode' | 'qr', widthPx: number, barHeight: number): Promise<string> {
-  if (type === 'qr') {
-    return QRCode.toDataURL(id, { width: widthPx, margin: 1, errorCorrectionLevel: 'M' });
-  }
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  JsBarcode(svg, id, {
-    format: 'CODE128',
-    width: 1.4,
-    height: barHeight,
-    displayValue: false,
-    margin: 0,
+async function waitForImagesInContainer(container: HTMLElement): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  if (!imgs.length) return;
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            if (img.complete) {
+              if (typeof img.decode === 'function') {
+                img.decode().then(() => resolve()).catch(() => resolve());
+              } else {
+                resolve();
+              }
+              return;
+            }
+            const done = () => resolve();
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          })
+      )
+    ),
+    new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+  ]);
+}
+
+async function printHtmlDocument(html: string): Promise<void> {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(html, 'text/html');
+  const prevTitle = document.title;
+  const docTitle = parsed.title?.trim() || prevTitle;
+
+  cleanupPrintStage('');
+
+  const rawStyles = Array.from(parsed.querySelectorAll('style'))
+    .map((s) => s.textContent || '')
+    .join('\n');
+
+  const pageRules: string[] = [];
+  const bodyCss = rawStyles
+    .replace(/@page\s*\{[^}]*\}/gi, (match) => {
+      pageRules.push(match);
+      return '';
+    })
+    .replace(/\*\s*\{/g, `#${PRINT_STAGE_ID} *, #${PRINT_STAGE_ID} {`)
+    .replace(/\bbody\s*\{/g, `#${PRINT_STAGE_ID} {`);
+
+  const mediaOverride = document.createElement('style');
+  mediaOverride.id = PRINT_OVERRIDE_ID;
+  mediaOverride.textContent = `
+    #${PRINT_STAGE_ID} { display: none; }
+    @media print {
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        color: #111111 !important;
+      }
+      body > *:not(#${PRINT_STAGE_ID}) {
+        display: none !important;
+      }
+      #${PRINT_STAGE_ID} {
+        display: block !important;
+        position: static !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        color: #111111 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  `;
+
+  const docStyle = document.createElement('style');
+  docStyle.id = PRINT_STYLE_ID;
+  docStyle.textContent = `${pageRules.join('\n')}\n@media print {\n${bodyCss}\n}`;
+
+  const stage = document.createElement('div');
+  stage.id = PRINT_STAGE_ID;
+  stage.innerHTML = parsed.body.innerHTML;
+
+  document.head.appendChild(mediaOverride);
+  document.head.appendChild(docStyle);
+  document.body.appendChild(stage);
+
+  let cleaned = false;
+  const runCleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    cleanupPrintStage(prevTitle);
+  };
+
+  window.addEventListener('afterprint', runCleanup, { once: true });
+  // Generous fallback timeout for environments where afterprint does not fire
+  setTimeout(runCleanup, 90_000);
+
+  await waitForImagesInContainer(stage);
+  document.title = docTitle;
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      try {
+        window.print();
+      } catch {
+        runCleanup();
+      }
+    });
   });
-  const xml = new XMLSerializer().serializeToString(svg);
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+}
+
+async function generateCodeDataUrl(
+  id: string,
+  type: 'barcode' | 'qr',
+  widthPx: number,
+  barHeight: number
+): Promise<string> {
+  if (type === 'qr') {
+    return QRCode.toDataURL(id, {
+      width: Math.max(220, widthPx * 2),
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#000000', light: '#ffffff' },
+    });
+  }
+  const canvas = document.createElement('canvas');
+  try {
+    JsBarcode(canvas, id, {
+      format: 'CODE128',
+      width: 2.2,
+      height: Math.max(60, barHeight * 2),
+      displayValue: false,
+      margin: 4,
+      background: '#ffffff',
+      lineColor: '#000000',
+    });
+    return canvas.toDataURL('image/png');
+  } catch {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    JsBarcode(svg, id, {
+      format: 'CODE128',
+      width: 1.6,
+      height: barHeight,
+      displayValue: false,
+      margin: 2,
+    });
+    const xml = new XMLSerializer().serializeToString(svg);
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  }
 }
 
 export async function printSingleLabel(item: {
@@ -103,7 +220,7 @@ export async function printSingleLabel(item: {
     <div class="price">₹${Number(item.price || 0).toFixed(0)}</div>
   </div>
   </body></html>`;
-  printHtmlDocument(html);
+  await printHtmlDocument(html);
 }
 
 export async function printBulkLabels(queue: TagQueueItem[], thermal = false): Promise<void> {
@@ -112,7 +229,7 @@ export async function printBulkLabels(queue: TagQueueItem[], thermal = false): P
     queue.map(async (q) => {
       const copies = Math.max(1, Number(q.copies) || 1);
       const codeType = q.codeType || 'barcode';
-      const codeUrl = await generateCodeDataUrl(String(q.id), codeType, thermal ? 96 : 78, thermal ? 42 : 34);
+      const codeUrl = await generateCodeDataUrl(String(q.id), codeType, thermal ? 96 : 110, thermal ? 42 : 36);
       return { ...q, copies, codeType, codeUrl };
     })
   );
@@ -150,12 +267,12 @@ export async function printBulkLabels(queue: TagQueueItem[], thermal = false): P
     })
     .join('');
 
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(cfg.name)} Labels</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(cfg.name)} - ${thermal ? 'Thermal Labels' : 'A4 Labels'}</title>
   <style>
     @page{size:${thermal ? '50mm 35mm' : 'A4 portrait'};margin:${thermal ? '2mm' : '9mm'}}
     *{box-sizing:border-box}
     body{font-family:Arial,sans-serif;margin:0;color:#111}
-    .productGroup{break-inside:avoid;margin:0 0 7mm}
+    .productGroup{break-inside:avoid-page;margin:0 0 7mm}
     .thermalLabel{width:46mm;height:31mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:1mm;overflow:hidden;page-break-after:always;break-after:page}
     .thermalLabel strong{font-size:8pt;max-width:44mm;max-height:7mm;overflow:hidden}
     .thermalLabel span{font-size:6pt}
@@ -171,7 +288,132 @@ export async function printBulkLabels(queue: TagQueueItem[], thermal = false): P
     .label small{font-size:6.5pt;margin-top:1mm}
   </style></head><body>${bodyHtml}</body></html>`;
 
-  printHtmlDocument(html);
+  await printHtmlDocument(html);
+}
+
+export async function downloadBulkLabelsPdf(queue: TagQueueItem[]): Promise<string> {
+  if (!queue.length) {
+    throw new Error('Label print queue is empty.');
+  }
+  const cfg = getStoreCfg();
+  const storeName = (cfg.name || STORE_CONFIG.name || 'Ladli Beauty').trim();
+  const totalCodes = queue.reduce((acc, q) => acc + Math.max(1, Number(q.copies) || 1), 0);
+
+  const groups = await Promise.all(
+    queue.map(async (q) => {
+      const copies = Math.max(1, Number(q.copies) || 1);
+      const codeType: 'barcode' | 'qr' = q.codeType === 'qr' ? 'qr' : 'barcode';
+      const codeUrl = await generateCodeDataUrl(String(q.id), codeType, 220, 42);
+      return { ...q, copies, codeType, codeUrl };
+    })
+  );
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageW = 210;
+  const pageH = 297;
+  const marginX = 10;
+  const topY = 11;
+  const maxY = pageH - 12;
+  const usableW = pageW - marginX * 2;
+  const cols = 5;
+  const gapX = 2.5;
+  const gapY = 2.5;
+  const cellW = (usableW - gapX * (cols - 1)) / cols;
+  const cellH = 28;
+  const headerH = 14.5;
+
+  let y = topY;
+
+  // Sheet header
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
+  pdf.setTextColor(143, 40, 88);
+  pdf.text(`${storeName.toUpperCase()} · A4 BARCODE & QR LABEL SHEET`, marginX, y + 4);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(80, 80, 80);
+  pdf.text(`Generated ${localISODate()} · ${queue.length} SKU(s) · ${totalCodes} label(s)`, marginX, y + 9);
+  y += 13;
+
+  for (const g of groups) {
+    // Ensure product header + at least 1 row fit cleanly on current page
+    if (y + headerH + cellH + 3 > maxY) {
+      pdf.addPage();
+      y = topY;
+    }
+
+    // Group header box
+    pdf.setDrawColor(40, 40, 40);
+    pdf.setLineWidth(0.35);
+    pdf.setLineDashPattern([], 0);
+    pdf.rect(marginX, y, usableW, headerH);
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(10.5);
+    pdf.setTextColor(17, 17, 17);
+    const titleLine = pdf.splitTextToSize(String(g.name || g.id), usableW - 6)[0] || String(g.id);
+    pdf.text(titleLine, marginX + 3, y + 5.2);
+
+    const subText = [g.brand, g.shadeVariant].filter(Boolean).join(' · ');
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(65, 65, 65);
+    const metaLine = `${subText ? `${subText}  |  ` : ''}SKU: ${g.id}  |  ${g.copies} label(s)  |  ${g.codeType.toUpperCase()}  |  Rs. ${Number(g.price || 0).toFixed(0)}`;
+    const clippedMeta = pdf.splitTextToSize(metaLine, usableW - 6)[0] || metaLine;
+    pdf.text(clippedMeta, marginX + 3, y + 11.2);
+
+    y += headerH + 2.5;
+
+    const totalRows = Math.ceil(g.copies / cols);
+    for (let r = 0; r < totalRows; r++) {
+      if (y + cellH > maxY) {
+        pdf.addPage();
+        y = topY;
+      }
+
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        if (idx >= g.copies) break;
+        const x = marginX + c * (cellW + gapX);
+
+        pdf.setDrawColor(110, 110, 110);
+        pdf.setLineWidth(0.25);
+        pdf.setLineDashPattern([1.2, 1.2], 0);
+        pdf.rect(x, y, cellW, cellH);
+
+        if (g.codeType === 'qr') {
+          const qrSize = 16;
+          pdf.addImage(g.codeUrl, 'PNG', x + (cellW - qrSize) / 2, y + 2, qrSize, qrSize);
+        } else {
+          const barW = cellW - 5;
+          const barH = 14.5;
+          pdf.addImage(g.codeUrl, 'PNG', x + 2.5, y + 2.8, barW, barH);
+        }
+
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(6.8);
+        pdf.setTextColor(17, 17, 17);
+        const labelCaption = `${g.id} · Rs.${Number(g.price || 0).toFixed(0)}`;
+        pdf.text(labelCaption, x + cellW / 2, y + cellH - 3.2, { align: 'center', maxWidth: cellW - 2 });
+      }
+
+      y += cellH + gapY;
+    }
+
+    pdf.setLineDashPattern([], 0);
+    y += 3.5;
+  }
+
+  const slug = storeName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'store';
+  const filename = `${slug}-a4-labels-${localISODate()}.pdf`;
+  pdf.save(filename);
+  return filename;
 }
 
 export function printCustomerReceipt(receipt: {
@@ -273,7 +515,7 @@ export function printCustomerReceipt(receipt: {
   </div>
   </body></html>`;
 
-  printHtmlDocument(html);
+  void printHtmlDocument(html);
 }
 
 export function printCreditNote(cn: {
@@ -311,7 +553,7 @@ export function printCreditNote(cn: {
     <div style="text-align:center;font-size:8pt;color:#555">Processed by ${escHtml(cn.processedBy)}</div>
   </div>
   </body></html>`;
-  printHtmlDocument(html);
+  void printHtmlDocument(html);
 }
 
 export function printBookingSlip(b: BridalBooking): void {
@@ -346,7 +588,7 @@ export function printBookingSlip(b: BridalBooking): void {
     ${b.bookingType === 'Rental' ? `<div class="row"><span>Security Deposit</span><b>₹${Number(b.securityDeposit || 0).toFixed(2)} (${b.depositReturned ? 'Returned' : 'Held'})</b></div>` : ''}
   </div>
   </body></html>`;
-  printHtmlDocument(html);
+  void printHtmlDocument(html);
 }
 
 export function printDayEndSummary(report: {
@@ -422,5 +664,5 @@ export function printDayEndSummary(report: {
     ${denomRows ? `<table><thead><tr><th>Denomination</th><th style="text-align:right">Count</th><th style="text-align:right">Amount</th></tr></thead><tbody>${denomRows}</tbody></table>` : ''}
   </div>
   </body></html>`;
-  printHtmlDocument(html);
+  void printHtmlDocument(html);
 }

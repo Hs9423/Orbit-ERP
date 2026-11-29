@@ -30,6 +30,7 @@ import {
   Ticket,
   Eye,
   X,
+  MessageCircle,
 } from 'lucide-react';
 import type {
   Product,
@@ -39,7 +40,12 @@ import type {
 } from './types/erp';
 import { DEFAULT_CATS, DEFAULT_STORE_CONFIG, LS } from './lib/storage';
 import { auth, testConnection } from './lib/firebase';
-import { effectiveUserRole, ensureUserProfile, subscribeStoreConfigDb } from './lib/db';
+import {
+  clearFirestoreSessionCache,
+  effectiveUserRole,
+  ensureUserProfile,
+  subscribeStoreConfigDb,
+} from './lib/db';
 import { setPrintStoreConfig } from './lib/print';
 import { LoginView } from './components/LoginView';
 import { OverviewView } from './components/OverviewView';
@@ -68,6 +74,7 @@ import {
   StockAuditView,
   SuppliersView,
 } from './components/OperationsViews';
+import { WhatsappView } from './components/WhatsappView';
 
 interface NavEntry {
   id: TabId;
@@ -80,6 +87,7 @@ const OWNER_ONLY_TABS: TabId[] = [
   'payments',
   'capital',
   'vault',
+  'whatsapp',
   'staffMgmt',
   'activity',
   'dbViewer',
@@ -127,10 +135,14 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 3200);
   }, []);
 
+  const lastAuthUidRef = useRef<string | null>(null);
+
   useEffect(() => {
     testConnection();
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        clearFirestoreSessionCache();
+        lastAuthUidRef.current = null;
         setUser(null);
         setPendingUser(null);
         setAuthError('');
@@ -138,6 +150,10 @@ export default function App() {
         setAuthReady(true);
         return;
       }
+      if (lastAuthUidRef.current && lastAuthUidRef.current !== fbUser.uid) {
+        clearFirestoreSessionCache();
+      }
+      lastAuthUidRef.current = fbUser.uid;
       try {
         setAuthError('');
         const profile = await ensureUserProfile(fbUser);
@@ -210,6 +226,7 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
+      clearFirestoreSessionCache();
       await signOut(auth);
       setDrawerOpen(false);
       setStaffPreview(false);
@@ -243,6 +260,7 @@ export default function App() {
         { id: 'payments', label: 'Finance & Payments', section: 'Owner Administration', icon: IndianRupee },
         { id: 'capital', label: 'Ownership & Capital', icon: Landmark },
         { id: 'vault', label: 'Vault Management', icon: Vault },
+        { id: 'whatsapp', label: 'WhatsApp Web', icon: MessageCircle },
         { id: 'staffMgmt', label: 'Staff Management', icon: Users },
         { id: 'activity', label: 'Activity Log', icon: Clock },
         { id: 'dbViewer', label: 'Database Viewer', icon: Database },
@@ -283,10 +301,15 @@ export default function App() {
             className="flex h-16 cursor-pointer items-center gap-2.5 border-b border-[var(--border)] px-4"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-base font-extrabold text-white">
-              {(storeConfig.name || 'L').charAt(0).toUpperCase()}
+              O
             </div>
             <div className="min-w-0">
-              <div className="truncate text-sm font-extrabold text-[var(--ink)]">{storeConfig.name}</div>
+              <div className="truncate text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+                Orbit ERP
+              </div>
+              <div className="truncate text-sm font-extrabold text-[var(--ink)]">
+                {storeConfig.name || 'Ladli Beauty'}
+              </div>
               <div className="truncate text-[11px] text-[var(--ink-muted)]">
                 {effectiveUser.name} · {effectiveRole}
               </div>
@@ -361,10 +384,13 @@ export default function App() {
             <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-sm font-extrabold text-white">
-                  {(storeConfig.name || 'L').charAt(0).toUpperCase()}
+                  O
                 </div>
                 <div>
-                  <div className="text-sm font-extrabold">{storeConfig.name}</div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+                    Orbit ERP
+                  </div>
+                  <div className="text-sm font-extrabold">{storeConfig.name || 'Ladli Beauty'}</div>
                   <div className="text-[11px] text-[var(--ink-muted)]">
                     {effectiveUser.name} · {effectiveRole}
                   </div>
@@ -435,7 +461,7 @@ export default function App() {
               onClick={() => (effectiveUser ? navigate('home') : undefined)}
               className="cursor-pointer whitespace-nowrap text-sm font-extrabold tracking-tight text-[var(--ink)] lg:hidden"
             >
-              {storeConfig.name}
+              Orbit ERP · {storeConfig.name || 'Ladli Beauty'}
             </span>
 
             {effectiveUser && (
@@ -504,7 +530,7 @@ export default function App() {
         <main className="mx-auto max-w-[1440px] px-3 py-4 pb-24 sm:px-6 lg:py-6 lg:pb-12">
           {!authReady ? (
             <div className="mx-auto my-20 max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--ink-muted)]">
-              Connecting to Ladli Beauty Store Database…
+              Connecting to Orbit ERP · {storeConfig.name || 'Ladli Beauty'} Database…
             </div>
           ) : !effectiveUser || !opsProps ? (
             <LoginView pendingUser={pendingUser} authError={authError} onToast={showToast} />
@@ -569,6 +595,7 @@ export default function App() {
               )}
               {activeTab === 'capital' && <CapitalView {...opsProps} />}
               {activeTab === 'vault' && <VaultView {...opsProps} />}
+              {activeTab === 'whatsapp' && <WhatsappView {...opsProps} />}
               {activeTab === 'staffMgmt' && <StaffMgmtView {...opsProps} />}
               {activeTab === 'activity' && <ActivityView {...opsProps} />}
               {activeTab === 'dbViewer' && <DbViewerView {...opsProps} />}

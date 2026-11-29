@@ -404,6 +404,19 @@
       },
       "required": ["storeId", "date", "drawer", "bank", "upi", "vault", "updatedByUid", "updatedAt"]
     },
+    "FinanceBudgetsConfig": {
+      "title": "FinanceBudgetsConfig",
+      "description": "Owner-only monthly expense budget and category spending caps.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "monthlyLimit": { "type": "number" },
+        "categoryLimits": { "type": "object" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "monthlyLimit", "categoryLimits", "updatedByUid", "updatedAt"]
+    },
     "OwnerProfileConfig": {
       "title": "OwnerProfileConfig",
       "description": "Owner-only business owner profile details.",
@@ -583,6 +596,10 @@
     "/financeConfig/owner": {
       "schema": { "$ref": "#/entities/OwnerProfileConfig" },
       "description": "Owner-only business owner profile details."
+    },
+    "/financeConfig/budgets": {
+      "schema": { "$ref": "#/entities/FinanceBudgetsConfig" },
+      "description": "Owner-only monthly expense budget targets per category."
     },
     "/peopleRegistry/{personId}": {
       "schema": { "$ref": "#/entities/PersonRecord" },

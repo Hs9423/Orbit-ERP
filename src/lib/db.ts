@@ -1,4 +1,9 @@
-import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -18,9 +23,11 @@ import {
 import type {
   ActivityRecord,
   BridalBooking,
+  CreatedAccountResult,
   CustomerProfile,
   DayEndReport,
   DayEndStatus,
+  FinanceBudgetConfig,
   FinanceOpening,
   FinanceTx,
   FundingEntry,
@@ -48,7 +55,10 @@ import {
   STORE_ID,
   auth,
   db,
+  formatAccountHandle,
+  getProvisioningAuthAndDb,
   handleFirestoreError,
+  resolveAuthEmail,
 } from './firebase';
 import {
   DEFAULT_GST_BY_CAT,
@@ -80,6 +90,181 @@ export const isBootstrapEmail = (email?: string | null): boolean =>
 
 let cachedOwnerUid = '';
 let cachedStoreEmails: string[] = [];
+
+const POOL_GRACE_MS = 10 * 60 * 1000;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface CollectionSubscriber {
+  onData: (rows: unknown[]) => void;
+  onError?: (err: Error) => void;
+}
+
+interface PoolEntry {
+  key: string;
+  collectionName: string;
+  rows: unknown[];
+  hasData: boolean;
+  subscribers: Set<CollectionSubscriber>;
+  unsub: () => void;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const poolMap = new Map<string, PoolEntry>();
+const onceCache = new Map<string, { rows: unknown[]; fetchedAt: number }>();
+const configDocCache = new Map<string, { value: unknown; fetchedAt: number }>();
+
+let staffDirCache: {
+  uid: string;
+  users: UserSession[];
+  invites: StaffInviteRecord[];
+  fetchedAt: number;
+} | null = null;
+
+interface StoreConfigSubscriber {
+  onData: (cfg: StoreConfig) => void;
+  onError?: (err: Error) => void;
+}
+
+const storeConfigPool: {
+  cfg: StoreConfig | null;
+  hasData: boolean;
+  subscribers: Set<StoreConfigSubscriber>;
+  unsub: (() => void) | null;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+} = {
+  cfg: null,
+  hasData: false,
+  subscribers: new Set(),
+  unsub: null,
+  graceTimer: null,
+};
+
+export function clearFirestoreSessionCache(): void {
+  for (const entry of poolMap.values()) {
+    if (entry.graceTimer) {
+      clearTimeout(entry.graceTimer);
+      entry.graceTimer = null;
+    }
+    try {
+      entry.unsub();
+    } catch {
+      // Ignore cleanup errors
+    }
+    entry.subscribers.clear();
+  }
+  poolMap.clear();
+  onceCache.clear();
+  configDocCache.clear();
+  staffDirCache = null;
+
+  if (storeConfigPool.graceTimer) {
+    clearTimeout(storeConfigPool.graceTimer);
+    storeConfigPool.graceTimer = null;
+  }
+  if (storeConfigPool.unsub) {
+    try {
+      storeConfigPool.unsub();
+    } catch {
+      // Ignore cleanup errors
+    }
+    storeConfigPool.unsub = null;
+  }
+  storeConfigPool.subscribers.clear();
+  storeConfigPool.cfg = null;
+  storeConfigPool.hasData = false;
+
+  cachedOwnerUid = '';
+  cachedStoreEmails = [];
+}
+
+function poolKey(scope: 'store' | 'owner', collectionName: string, user?: UserSession): string {
+  const uidPart = user?.uid || auth.currentUser?.uid || 'anon';
+  const rolePart = user?.role || (isVerifiedEmailOwnerSession() ? 'Owner' : 'Staff');
+  const emailPart = (user?.email || auth.currentUser?.email || '').trim().toLowerCase();
+  return `${scope}|${collectionName}|${uidPart}|${rolePart}|${emailPart}`;
+}
+
+function attachPooledSubscription<T>(
+  key: string,
+  collectionName: string,
+  buildQuery: () => ReturnType<typeof query>,
+  onData: (rows: T[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const sub: CollectionSubscriber = {
+    onData: (rows) => onData(rows as T[]),
+    onError,
+  };
+
+  let entry = poolMap.get(key);
+  if (entry) {
+    if (entry.graceTimer) {
+      clearTimeout(entry.graceTimer);
+      entry.graceTimer = null;
+    }
+    entry.subscribers.add(sub);
+    if (entry.hasData) {
+      sub.onData([...entry.rows]);
+    }
+  } else {
+    const newEntry: PoolEntry = {
+      key,
+      collectionName,
+      rows: [],
+      hasData: false,
+      subscribers: new Set([sub]),
+      unsub: () => {},
+      graceTimer: null,
+    };
+    poolMap.set(key, newEntry);
+
+    const q = buildQuery();
+    newEntry.unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }));
+        newEntry.rows = list;
+        newEntry.hasData = true;
+        onceCache.set(key, { rows: list, fetchedAt: Date.now() });
+        for (const listener of [...newEntry.subscribers]) {
+          listener.onData([...list]);
+        }
+      },
+      (err) => {
+        let wrappedErr: Error;
+        try {
+          handleFirestoreError(err, OperationType.LIST, collectionName);
+          return;
+        } catch (wrapped) {
+          wrappedErr = wrapped as Error;
+        }
+        for (const listener of [...newEntry.subscribers]) {
+          if (listener.onError) listener.onError(wrappedErr);
+        }
+      }
+    );
+    entry = newEntry;
+  }
+
+  return () => {
+    const active = poolMap.get(key);
+    if (!active) return;
+    active.subscribers.delete(sub);
+    if (active.subscribers.size === 0 && !active.graceTimer) {
+      active.graceTimer = setTimeout(() => {
+        const current = poolMap.get(key);
+        if (current && current.subscribers.size === 0) {
+          poolMap.delete(key);
+          try {
+            current.unsub();
+          } catch {
+            // Ignore detach error
+          }
+        }
+      }, POOL_GRACE_MS);
+    }
+  };
+}
 
 export function isVerifiedEmailOwnerSession(): boolean {
   return Boolean(auth.currentUser?.emailVerified && isBootstrapEmail(auth.currentUser?.email));
@@ -122,7 +307,7 @@ function currentActorUid(): string {
 
 function storeConstraints(user: UserSession): QueryConstraint[] {
   const base: QueryConstraint[] = [where('storeId', '==', STORE_ID)];
-  if (!isVerifiedEmailOwnerSession()) {
+  if (!isVerifiedEmailOwnerSession() && user.role !== 'Owner') {
     base.push(where('accessEmails', 'array-contains', user.email.trim().toLowerCase()));
   }
   return base;
@@ -130,8 +315,8 @@ function storeConstraints(user: UserSession): QueryConstraint[] {
 
 function ownerConstraints(user?: UserSession): QueryConstraint[] {
   const base: QueryConstraint[] = [where('storeId', '==', STORE_ID)];
-  if (!isVerifiedEmailOwnerSession()) {
-    const ownerUid = user?.uid || cachedOwnerUid || auth.currentUser?.uid || '';
+  if (!isVerifiedEmailOwnerSession() && user && user.role !== 'Owner') {
+    const ownerUid = cachedOwnerUid || user.uid || auth.currentUser?.uid || '';
     if (ownerUid) {
       base.push(where('ownerUid', '==', ownerUid));
     }
@@ -145,20 +330,13 @@ export function subscribeStoreCollection<T>(
   onData: (rows: T[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const q = query(collection(db, collectionName), ...storeConstraints(user));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id } as T));
-      onData(list);
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, collectionName);
-      } catch (wrapped) {
-        if (onError) onError(wrapped as Error);
-      }
-    }
+  const key = poolKey('store', collectionName, user);
+  return attachPooledSubscription<T>(
+    key,
+    collectionName,
+    () => query(collection(db, collectionName), ...storeConstraints(user)),
+    onData,
+    onError
   );
 }
 
@@ -172,41 +350,75 @@ export function subscribeOwnerCollection<T>(
     onData([]);
     return () => {};
   }
-  const q = query(collection(db, collectionName), ...ownerConstraints(user));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id } as T));
-      onData(list);
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, collectionName);
-      } catch (wrapped) {
-        if (onError) onError(wrapped as Error);
-      }
-    }
+  const key = poolKey('owner', collectionName, user);
+  return attachPooledSubscription<T>(
+    key,
+    collectionName,
+    () => query(collection(db, collectionName), ...ownerConstraints(user)),
+    onData,
+    onError
   );
 }
 
 export async function fetchStoreCollectionOnce<T>(
   collectionName: string,
-  user: UserSession
+  user: UserSession,
+  forceRefresh = false
 ): Promise<T[]> {
+  const key = poolKey('store', collectionName, user);
+  if (!forceRefresh) {
+    const pooled = poolMap.get(key);
+    if (pooled?.hasData) {
+      return [...pooled.rows] as T[];
+    }
+    const cached = onceCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+      return [...cached.rows] as T[];
+    }
+  }
   try {
     const q = query(collection(db, collectionName), ...storeConstraints(user));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id } as T));
+    const list = snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }));
+    onceCache.set(key, { rows: list, fetchedAt: Date.now() });
+    return list as T[];
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, collectionName);
   }
 }
 
-export async function fetchOwnerCollectionOnce<T>(collectionName: string): Promise<T[]> {
+export async function fetchOwnerCollectionOnce<T>(
+  collectionName: string,
+  forceRefresh = false
+): Promise<T[]> {
+  const key = poolKey('owner', collectionName);
+  if (!forceRefresh) {
+    const exactPool = poolMap.get(key);
+    if (exactPool?.hasData) {
+      return [...exactPool.rows] as T[];
+    }
+    const prefix = `owner|${collectionName}|`;
+    for (const [k, entry] of poolMap.entries()) {
+      if (k.startsWith(prefix) && entry.hasData) {
+        return [...entry.rows] as T[];
+      }
+    }
+    const cached = onceCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+      return [...cached.rows] as T[];
+    }
+    for (const [k, entry] of onceCache.entries()) {
+      if (k.startsWith(prefix) && Date.now() - entry.fetchedAt < CACHE_TTL_MS) {
+        return [...entry.rows] as T[];
+      }
+    }
+  }
   try {
     const q = query(collection(db, collectionName), ...ownerConstraints());
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id } as T));
+    const list = snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }));
+    onceCache.set(key, { rows: list, fetchedAt: Date.now() });
+    return list as T[];
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, collectionName);
   }
@@ -416,51 +628,92 @@ export function subscribeStoreConfigDb(
   onData: (cfg: StoreConfig) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const ref = doc(db, 'storeConfig', 'main');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onData({ ...DEFAULT_STORE_CONFIG });
-        return;
+  const sub: StoreConfigSubscriber = { onData, onError };
+  if (storeConfigPool.graceTimer) {
+    clearTimeout(storeConfigPool.graceTimer);
+    storeConfigPool.graceTimer = null;
+  }
+  storeConfigPool.subscribers.add(sub);
+  if (storeConfigPool.hasData && storeConfigPool.cfg) {
+    onData({ ...storeConfigPool.cfg });
+  }
+
+  if (!storeConfigPool.unsub) {
+    const ref = doc(db, 'storeConfig', 'main');
+    storeConfigPool.unsub = onSnapshot(
+      ref,
+      (snap) => {
+        const nextCfg: StoreConfig = !snap.exists()
+          ? { ...DEFAULT_STORE_CONFIG }
+          : (() => {
+              const d = snap.data() as Record<string, unknown>;
+              return {
+                name: String(d.name || DEFAULT_STORE_CONFIG.name),
+                tagline: String(d.tagline ?? DEFAULT_STORE_CONFIG.tagline),
+                address: String(d.address ?? DEFAULT_STORE_CONFIG.address),
+                phone: String(d.phone ?? DEFAULT_STORE_CONFIG.phone),
+                instagram: String(d.instagram ?? DEFAULT_STORE_CONFIG.instagram),
+                instagramHandle: String(d.instagramHandle ?? DEFAULT_STORE_CONFIG.instagramHandle),
+                mapsUrl: String(d.mapsUrl ?? DEFAULT_STORE_CONFIG.mapsUrl),
+                gstin: String(d.gstin ?? ''),
+                exchangeDays: Number.isFinite(Number(d.exchangeDays))
+                  ? Number(d.exchangeDays)
+                  : DEFAULT_STORE_CONFIG.exchangeDays,
+                invoiceFooter: String(d.invoiceFooter ?? DEFAULT_STORE_CONFIG.invoiceFooter),
+                taxInclusive:
+                  d.taxInclusive !== undefined ? Boolean(d.taxInclusive) : DEFAULT_STORE_CONFIG.taxInclusive,
+                loyaltyEarnPer100: Number.isFinite(Number(d.loyaltyEarnPer100))
+                  ? Number(d.loyaltyEarnPer100)
+                  : DEFAULT_STORE_CONFIG.loyaltyEarnPer100,
+                loyaltyPointValue: Number.isFinite(Number(d.loyaltyPointValue))
+                  ? Number(d.loyaltyPointValue)
+                  : DEFAULT_STORE_CONFIG.loyaltyPointValue,
+                goldTierSpend: Number.isFinite(Number(d.goldTierSpend))
+                  ? Number(d.goldTierSpend)
+                  : DEFAULT_STORE_CONFIG.goldTierSpend,
+                vipTierSpend: Number.isFinite(Number(d.vipTierSpend))
+                  ? Number(d.vipTierSpend)
+                  : DEFAULT_STORE_CONFIG.vipTierSpend,
+              };
+            })();
+        storeConfigPool.cfg = nextCfg;
+        storeConfigPool.hasData = true;
+        for (const listener of [...storeConfigPool.subscribers]) {
+          listener.onData({ ...nextCfg });
+        }
+      },
+      (err) => {
+        let wrappedErr: Error;
+        try {
+          handleFirestoreError(err, OperationType.GET, 'storeConfig/main');
+          return;
+        } catch (wrapped) {
+          wrappedErr = wrapped as Error;
+        }
+        for (const listener of [...storeConfigPool.subscribers]) {
+          if (listener.onError) listener.onError(wrappedErr);
+        }
       }
-      const d = snap.data() as Record<string, unknown>;
-      onData({
-        name: String(d.name || DEFAULT_STORE_CONFIG.name),
-        tagline: String(d.tagline ?? DEFAULT_STORE_CONFIG.tagline),
-        address: String(d.address ?? DEFAULT_STORE_CONFIG.address),
-        phone: String(d.phone ?? DEFAULT_STORE_CONFIG.phone),
-        instagram: String(d.instagram ?? DEFAULT_STORE_CONFIG.instagram),
-        instagramHandle: String(d.instagramHandle ?? DEFAULT_STORE_CONFIG.instagramHandle),
-        mapsUrl: String(d.mapsUrl ?? DEFAULT_STORE_CONFIG.mapsUrl),
-        gstin: String(d.gstin ?? ''),
-        exchangeDays: Number.isFinite(Number(d.exchangeDays))
-          ? Number(d.exchangeDays)
-          : DEFAULT_STORE_CONFIG.exchangeDays,
-        invoiceFooter: String(d.invoiceFooter ?? DEFAULT_STORE_CONFIG.invoiceFooter),
-        taxInclusive: d.taxInclusive !== undefined ? Boolean(d.taxInclusive) : DEFAULT_STORE_CONFIG.taxInclusive,
-        loyaltyEarnPer100: Number.isFinite(Number(d.loyaltyEarnPer100))
-          ? Number(d.loyaltyEarnPer100)
-          : DEFAULT_STORE_CONFIG.loyaltyEarnPer100,
-        loyaltyPointValue: Number.isFinite(Number(d.loyaltyPointValue))
-          ? Number(d.loyaltyPointValue)
-          : DEFAULT_STORE_CONFIG.loyaltyPointValue,
-        goldTierSpend: Number.isFinite(Number(d.goldTierSpend))
-          ? Number(d.goldTierSpend)
-          : DEFAULT_STORE_CONFIG.goldTierSpend,
-        vipTierSpend: Number.isFinite(Number(d.vipTierSpend))
-          ? Number(d.vipTierSpend)
-          : DEFAULT_STORE_CONFIG.vipTierSpend,
-      });
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.GET, 'storeConfig/main');
-      } catch (wrapped) {
-        if (onError) onError(wrapped as Error);
-      }
+    );
+  }
+
+  return () => {
+    storeConfigPool.subscribers.delete(sub);
+    if (storeConfigPool.subscribers.size === 0 && !storeConfigPool.graceTimer) {
+      storeConfigPool.graceTimer = setTimeout(() => {
+        if (storeConfigPool.subscribers.size === 0 && storeConfigPool.unsub) {
+          try {
+            storeConfigPool.unsub();
+          } catch {
+            // Ignore detach error
+          }
+          storeConfigPool.unsub = null;
+          storeConfigPool.hasData = false;
+          storeConfigPool.cfg = null;
+        }
+      }, POOL_GRACE_MS);
     }
-  );
+  };
 }
 
 export async function saveStoreConfigDb(user: UserSession, cfg: StoreConfig): Promise<void> {
@@ -1217,7 +1470,7 @@ export async function voidSaleBillDb(
     where('storeId', '==', STORE_ID),
     where('billNo', '==', cleanBill),
   ];
-  if (!isVerifiedEmailOwnerSession()) {
+  if (!isVerifiedEmailOwnerSession() && user.role !== 'Owner') {
     constraints.push(where('accessEmails', 'array-contains', user.email.trim().toLowerCase()));
   }
 
@@ -2260,18 +2513,30 @@ export async function saveFinanceTxDb(
   };
 }
 
-export async function fetchFinanceConfigOpeningDb(): Promise<FinanceOpening | null> {
+export async function fetchFinanceConfigOpeningDb(
+  forceRefresh = false
+): Promise<FinanceOpening | null> {
+  const cached = configDocCache.get('opening');
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    const val = cached.value as FinanceOpening | null;
+    return val ? { ...val } : null;
+  }
   try {
     const snap = await getDoc(doc(db, 'financeConfig', 'opening'));
-    if (!snap.exists()) return null;
+    if (!snap.exists()) {
+      configDocCache.set('opening', { value: null, fetchedAt: Date.now() });
+      return null;
+    }
     const d = snap.data();
-    return {
+    const res: FinanceOpening = {
       date: String(d.date || localISODate()),
       drawer: Number(d.drawer) || 0,
       bank: Number(d.bank) || 0,
       upi: Number(d.upi) || 0,
       vault: Number(d.vault) || 0,
     };
+    configDocCache.set('opening', { value: res, fetchedAt: Date.now() });
+    return { ...res };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, 'financeConfig/opening');
   }
@@ -2307,17 +2572,138 @@ export async function saveOpeningConfigDb(opening: FinanceOpening): Promise<void
     } else {
       await setDoc(ref, { ...body, createdAt: serverTimestamp() });
     }
+    configDocCache.set('opening', {
+      value: {
+        date: body.date,
+        drawer: body.drawer,
+        bank: body.bank,
+        upi: body.upi,
+        vault: body.vault,
+      },
+      fetchedAt: Date.now(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'financeConfig/opening');
   }
 }
 
-export async function fetchOwnerProfileDb(): Promise<OwnerProfile | null> {
+export async function deleteFinanceTxDb(user: UserSession, id: string): Promise<void> {
+  const cleanId = sanitizeId(id);
+  try {
+    await deleteDoc(doc(db, 'financeTx', cleanId));
+    if (cleanId.startsWith('fnd_')) {
+      try {
+        await deleteDoc(doc(db, 'fundingLedger', cleanId));
+      } catch {
+        // Ignore if paired funding doc doesn't exist
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `financeTx/${cleanId}`);
+  }
+  await logActivityDb(user, 'Finance Entry Deleted', `Removed voucher ${cleanId}`);
+}
+
+export async function fetchFinanceBudgetsDb(
+  forceRefresh = false
+): Promise<FinanceBudgetConfig | null> {
+  const cached = configDocCache.get('budgets');
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    const val = cached.value as FinanceBudgetConfig | null;
+    return val ? { ...val, categoryLimits: { ...val.categoryLimits } } : null;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'financeConfig', 'budgets'));
+    if (!snap.exists()) {
+      configDocCache.set('budgets', { value: null, fetchedAt: Date.now() });
+      return null;
+    }
+    const d = snap.data() as Record<string, unknown>;
+    const rawMap = (d.categoryLimits || {}) as Record<string, unknown>;
+    const categoryLimits: Record<string, number> = {};
+    Object.entries(rawMap).forEach(([k, v]) => {
+      const val = Math.max(0, Number(v) || 0);
+      if (val > 0) categoryLimits[k] = val;
+    });
+    const res: FinanceBudgetConfig = {
+      monthlyLimit: Math.max(0, Number(d.monthlyLimit) || 0),
+      categoryLimits,
+    };
+    configDocCache.set('budgets', { value: res, fetchedAt: Date.now() });
+    return { ...res, categoryLimits: { ...res.categoryLimits } };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveFinanceBudgetsDb(
+  user: UserSession,
+  cfg: FinanceBudgetConfig
+): Promise<void> {
+  const actorUid = currentActorUid();
+  const ref = doc(db, 'financeConfig', 'budgets');
+  const allowedKeys = new Set([
+    'Rent',
+    'Electricity',
+    'Packaging',
+    'Salaries',
+    'Tea & Snacks',
+    'Transport',
+    'Display & Props',
+    'General / Other',
+  ]);
+  const cleanLimits: Record<string, number> = {};
+  Object.entries(cfg.categoryLimits || {}).forEach(([k, v]) => {
+    if (allowedKeys.has(k)) {
+      cleanLimits[k] = Math.max(0, Number(v) || 0);
+    }
+  });
+  const monthlyLimit = Math.max(0, Number(cfg.monthlyLimit) || 0);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        monthlyLimit,
+        categoryLimits: cleanLimits,
+        ownerUid: actorUid,
+        updatedByUid: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        storeId: STORE_ID,
+        monthlyLimit,
+        categoryLimits: cleanLimits,
+        ownerUid: actorUid,
+        updatedByUid: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    configDocCache.set('budgets', {
+      value: { monthlyLimit, categoryLimits: cleanLimits },
+      fetchedAt: Date.now(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'financeConfig/budgets');
+  }
+  await logActivityDb(user, 'Expense Budgets Updated', `Monthly cap ₹${monthlyLimit}`);
+}
+
+export async function fetchOwnerProfileDb(forceRefresh = false): Promise<OwnerProfile | null> {
+  const cached = configDocCache.get('owner');
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+    const val = cached.value as OwnerProfile | null;
+    return val ? { ...val } : null;
+  }
   try {
     const snap = await getDoc(doc(db, 'financeConfig', 'owner'));
-    if (!snap.exists()) return null;
+    if (!snap.exists()) {
+      configDocCache.set('owner', { value: null, fetchedAt: Date.now() });
+      return null;
+    }
     const d = snap.data();
-    return {
+    const res: OwnerProfile = {
       name: String(d.name || ''),
       phone: String(d.phone || ''),
       email: String(d.email || ''),
@@ -2325,6 +2711,8 @@ export async function fetchOwnerProfileDb(): Promise<OwnerProfile | null> {
       pan: String(d.pan || ''),
       notes: String(d.notes || ''),
     };
+    configDocCache.set('owner', { value: res, fetchedAt: Date.now() });
+    return { ...res };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, 'financeConfig/owner');
   }
@@ -2355,6 +2743,17 @@ export async function saveOwnerProfileDb(profile: OwnerProfile): Promise<void> {
         createdAt: serverTimestamp(),
       });
     }
+    configDocCache.set('owner', {
+      value: {
+        name: fields.name,
+        phone: fields.phone,
+        email: fields.email,
+        address: fields.address,
+        pan: fields.pan,
+        notes: fields.notes,
+      },
+      fetchedAt: Date.now(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'financeConfig/owner');
   }
@@ -2495,6 +2894,74 @@ export async function saveFundingAndFinanceDb(
 // Staff Invites, Users & Access Emails Sync
 // ============================================================
 
+export async function fetchStaffDirectoryDb(
+  user: UserSession,
+  forceRefresh = false
+): Promise<{ users: UserSession[]; invites: StaffInviteRecord[] }> {
+  if (
+    !forceRefresh &&
+    staffDirCache &&
+    staffDirCache.uid === user.uid &&
+    Date.now() - staffDirCache.fetchedAt < CACHE_TTL_MS
+  ) {
+    return {
+      users: staffDirCache.users.map((u) => ({ ...u })),
+      invites: staffDirCache.invites.map((i) => ({ ...i })),
+    };
+  }
+  try {
+    const verifiedOwner = isVerifiedEmailOwnerSession();
+    const usersQ = verifiedOwner
+      ? query(collection(db, 'users'), where('storeId', '==', STORE_ID))
+      : query(
+          collection(db, 'users'),
+          where('storeId', '==', STORE_ID),
+          where('ownerUid', '==', user.uid)
+        );
+    const invitesQ = verifiedOwner
+      ? query(collection(db, 'staffInvites'), where('storeId', '==', STORE_ID))
+      : query(
+          collection(db, 'staffInvites'),
+          where('storeId', '==', STORE_ID),
+          where('createdByUid', '==', user.uid)
+        );
+    const [uSnap, iSnap] = await Promise.all([getDocs(usersQ), getDocs(invitesQ)]);
+    const users: UserSession[] = uSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        uid: d.id,
+        name: String(data.name || ''),
+        email: String(data.email || ''),
+        role: (data.role as UserRole) || 'Staff',
+        active: Boolean(data.active),
+        monthlyTarget: Number(data.monthlyTarget) || 0,
+      };
+    });
+    const invites: StaffInviteRecord[] = iSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        email: String(data.email || ''),
+        name: String(data.name || ''),
+        role: (data.role as UserRole) || 'Staff',
+        active: Boolean(data.active),
+      };
+    });
+    staffDirCache = {
+      uid: user.uid,
+      users,
+      invites,
+      fetchedAt: Date.now(),
+    };
+    return {
+      users: users.map((u) => ({ ...u })),
+      invites: invites.map((i) => ({ ...i })),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'users');
+  }
+}
+
 export async function inviteStaffDb(
   email: string,
   name: string,
@@ -2525,6 +2992,7 @@ export async function inviteStaffDb(
         updatedAt: serverTimestamp(),
       });
     }
+    staffDirCache = null;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `staffInvites/${key}`);
   }
@@ -2536,6 +3004,7 @@ export async function toggleStaffInviteDb(inviteId: string, active: boolean): Pr
       active,
       updatedAt: serverTimestamp(),
     });
+    staffDirCache = null;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `staffInvites/${inviteId}`);
   }
@@ -2552,9 +3021,143 @@ export async function updateUserAccessDb(
   if (updates.monthlyTarget !== undefined) patch.monthlyTarget = Math.max(0, Number(updates.monthlyTarget) || 0);
   try {
     await updateDoc(doc(db, 'users', sanitizeId(uidTarget)), patch);
+    staffDirCache = null;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${uidTarget}`);
   }
+}
+
+export async function removeUserProfileDb(ownerUser: UserSession, uidTarget: string): Promise<void> {
+  if (!isPrimaryOwnerSession(ownerUser)) {
+    throw new Error('Only the primary store owner can remove accounts.');
+  }
+  const cleanUid = sanitizeId(uidTarget);
+  if (!cleanUid || cleanUid === ownerUser.uid || cleanUid === auth.currentUser?.uid) {
+    throw new Error('You cannot remove your own active owner account.');
+  }
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+    staffDirCache = null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${cleanUid}`);
+  }
+  await logActivityDb(ownerUser, 'Account Access Removed', `Revoked user profile ${cleanUid}`);
+}
+
+export async function createStaffAccountByOwnerDb(
+  ownerUser: UserSession,
+  input: {
+    username: string;
+    password: string;
+    name: string;
+    role: UserRole;
+    monthlyTarget?: number;
+    syncAccess?: boolean;
+  }
+): Promise<CreatedAccountResult> {
+  if (!isPrimaryOwnerSession(ownerUser)) {
+    throw new Error('Only the primary store owner can create login accounts.');
+  }
+  const resolvedEmail = resolveAuthEmail(input.username);
+  if (!resolvedEmail) {
+    throw new Error('Enter a valid login username (letters, numbers, dot, underscore or hyphen).');
+  }
+  const cleanName = clip(input.name, 120);
+  if (!cleanName) {
+    throw new Error('Enter the full name for this account.');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
+  }
+  const target = Math.max(0, Number(input.monthlyTarget) || 0);
+  const ownerUid = cachedOwnerUid || ownerUser.uid || currentActorUid();
+
+  // 1. Pre-approve in staffInvites so secondary auth user creation satisfies hasValidInvite()
+  await inviteStaffDb(resolvedEmail, cleanName, input.role);
+
+  // 2. Provision Auth + /users/{uid} on isolated secondary Firebase app so Owner stays signed in
+  const { secAuth, secDb } = getProvisioningAuthAndDb();
+  let newUid = '';
+  try {
+    const cred = await createUserWithEmailAndPassword(secAuth, resolvedEmail, input.password);
+    newUid = cred.user.uid;
+    await updateProfile(cred.user, { displayName: cleanName });
+    await setDoc(doc(secDb, 'users', newUid), {
+      uid: newUid,
+      name: cleanName,
+      email: resolvedEmail,
+      role: 'Staff' as UserRole,
+      active: true,
+      storeId: STORE_ID,
+      ownerUid,
+      monthlyTarget: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      throw new Error(
+        `Login username "${formatAccountHandle(resolvedEmail)}" already exists in Auth. Approve or manage them in Registered Accounts below.`
+      );
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Password is too weak. Use at least 6 characters.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Invalid username format. Use letters, numbers, dots, underscores, or hyphens.');
+    }
+    throw err;
+  } finally {
+    await signOut(secAuth).catch(() => undefined);
+  }
+
+  // 3. Apply Owner role / monthly target using primary Owner Firestore connection
+  if (newUid && (input.role !== 'Staff' || target > 0)) {
+    await updateUserAccessDb(newUid, { role: input.role, monthlyTarget: target });
+  }
+
+  // 4. Add to storeDirectory/access and optionally sync across existing store docs
+  const nextEmails = [
+    ...new Set([...cachedStoreEmails, ownerUser.email.trim().toLowerCase(), resolvedEmail].filter(Boolean)),
+  ].slice(0, 15);
+  cachedStoreEmails = nextEmails;
+  if (input.syncAccess !== false) {
+    await syncAccessEmailsAcrossStoreDb(nextEmails, ownerUser.email);
+  } else {
+    try {
+      const dirRef = doc(db, 'storeDirectory', 'access');
+      const dirSnap = await getDoc(dirRef);
+      if (dirSnap.exists()) {
+        await updateDoc(dirRef, {
+          emails: nextEmails,
+          updatedByUid: currentActorUid(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(dirRef, {
+          storeId: STORE_ID,
+          emails: nextEmails,
+          updatedByUid: currentActorUid(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking directory append
+    }
+  }
+
+  staffDirCache = null;
+  const handle = formatAccountHandle(resolvedEmail);
+  await logActivityDb(ownerUser, 'Account Created', `${cleanName} (@${handle}) · Role: ${input.role}`);
+  return {
+    uid: newUid,
+    username: handle,
+    email: resolvedEmail,
+    name: cleanName,
+    role: input.role,
+    monthlyTarget: target,
+  };
 }
 
 export async function syncAccessEmailsAcrossStoreDb(
@@ -2614,11 +3217,7 @@ export async function syncAccessEmailsAcrossStoreDb(
   let updated = 0;
   for (const colName of storeCollections) {
     try {
-      const constraints: QueryConstraint[] = [where('storeId', '==', STORE_ID)];
-      if (!isVerifiedEmailOwnerSession() && ownerEmail) {
-        constraints.push(where('accessEmails', 'array-contains', ownerEmail));
-      }
-      const q = query(collection(db, colName), ...constraints);
+      const q = query(collection(db, colName), where('storeId', '==', STORE_ID));
       const snap = await getDocs(q);
       if (snap.empty) continue;
       let batch = writeBatch(db);

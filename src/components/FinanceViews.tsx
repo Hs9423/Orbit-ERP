@@ -1,8 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Download, CheckCircle2, Printer, Pencil } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Chart from 'chart.js/auto';
+import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Download,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type {
+  BridalBooking,
+  CustomerProfile,
   DayEndReport,
   FinanceAccountKey,
+  FinanceBudgetConfig,
   FinanceOpening,
   FinanceTx,
   FundingEntry,
@@ -12,22 +28,29 @@ import type {
   PurchaseEntry,
   ReturnRecord,
   SaleRecord,
+  SupplierRecord,
   TabId,
   UserSession,
 } from '../types/erp';
 import {
   DEFAULT_EX_TYPES,
+  computeLineGst,
   downloadCsv,
   fmtDate,
   localISODate,
+  localISOFromDate,
   money,
   sum,
 } from '../lib/storage';
 import {
   computeDayEndStatus,
+  deleteFinanceTxDb,
   effectiveUserRole,
+  fetchFinanceBudgetsDb,
   fetchFinanceConfigOpeningDb,
   fetchOwnerProfileDb,
+  recordPurchasePaymentDb,
+  saveFinanceBudgetsDb,
   saveFinanceTxDb,
   saveFundingAndFinanceDb,
   saveOpeningConfigDb,
@@ -70,18 +93,36 @@ const FINANCE_CATEGORIES: Array<[string, string]> = [
   ['customer_refund', 'Customer refund'],
 ];
 
+const BUDGET_CATEGORIES = [...DEFAULT_EX_TYPES, 'General / Other'];
+
 const accountLabel = (k: string) => ACCOUNTS.find((x) => x[0] === k)?.[1] || 'Outside business';
 
-type FinanceStepId = 'overview' | 'reports' | 'transactions' | 'dues' | 'setup' | 'history';
+type FinanceStepId =
+  | 'overview'
+  | 'reports'
+  | 'transactions'
+  | 'dues'
+  | 'budgets'
+  | 'setup'
+  | 'history';
 
-const FINANCE_STEPS: Array<{ id: FinanceStepId; n: string; title: string; desc: string }> = [
-  { id: 'overview', n: '1', title: 'Money overview', desc: 'Balances, capital and business position' },
-  { id: 'reports', n: '2', title: 'Reports', desc: 'Daily to yearly sales, profit and expenses' },
-  { id: 'transactions', n: '3', title: 'Add money entry', desc: 'Record income, expense, transfer or payment' },
-  { id: 'dues', n: '4', title: 'Debts & outstanding', desc: 'Supplier dues and amounts to collect' },
-  { id: 'setup', n: '5', title: 'Opening balances', desc: 'Set starting cash, bank, UPI and vault' },
-  { id: 'history', n: '6', title: 'Transaction history', desc: 'Review and export recorded entries' },
+const FINANCE_TABS: Array<{ id: FinanceStepId; label: string }> = [
+  { id: 'overview', label: 'Treasury & Equity' },
+  { id: 'reports', label: 'P&L & GST Tax' },
+  { id: 'transactions', label: 'Add Voucher' },
+  { id: 'dues', label: 'AP & AR Dues' },
+  { id: 'budgets', label: 'Expense Budgets' },
+  { id: 'setup', label: 'Opening & Recon' },
+  { id: 'history', label: 'General Ledger' },
 ];
+
+const daysBetween = (olderIso: string, newerIso: string): number => {
+  if (!olderIso || !newerIso) return 0;
+  const a = new Date(olderIso + 'T00:00:00').getTime();
+  const b = new Date(newerIso + 'T00:00:00').getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.max(0, Math.round((b - a) / 86400000));
+};
 
 export function PaymentsView({
   user,
@@ -91,30 +132,55 @@ export function PaymentsView({
   initialCategory = 'income',
 }: FinanceBaseProps & { initialStep?: FinanceStepId | null; initialCategory?: string }) {
   const isOwnerUi = effectiveUserRole(user) === 'Owner';
+  const today = localISODate();
 
-  const [activeStep, setActiveStep] = useState<FinanceStepId | null>(initialStep);
+  const [activeStep, setActiveStep] = useState<FinanceStepId>(initialStep || 'overview');
   const [ledger, setLedger] = useState<FinanceTx[]>([]);
   const [funding, setFunding] = useState<FundingEntry[]>([]);
   const [people, setPeople] = useState<PersonRecord[]>([]);
   const [closes, setCloses] = useState<DayEndReport[]>([]);
   const [opening, setOpening] = useState<FinanceOpening>({
-    date: localISODate(),
+    date: today,
     drawer: 0,
     bank: 0,
     upi: 0,
     vault: 0,
   });
+  const [budgets, setBudgets] = useState<FinanceBudgetConfig>({
+    monthlyLimit: 0,
+    categoryLimits: {},
+  });
+  const [budgetDraft, setBudgetDraft] = useState<FinanceBudgetConfig>({
+    monthlyLimit: 0,
+    categoryLimits: {},
+  });
   const [salesRows, setSalesRows] = useState<SaleRecord[]>([]);
   const [productRows, setProductRows] = useState<Product[]>([]);
   const [returnsList, setReturnsList] = useState<ReturnRecord[]>([]);
   const [purchaseRows, setPurchaseRows] = useState<PurchaseEntry[]>([]);
+  const [suppliersList, setSuppliersList] = useState<SupplierRecord[]>([]);
+  const [customersList, setCustomersList] = useState<CustomerProfile[]>([]);
+  const [bookingsList, setBookingsList] = useState<BridalBooking[]>([]);
   const [openDraft, setOpenDraft] = useState<FinanceOpening>(opening);
   const [saving, setSaving] = useState(false);
 
-  const [repPeriod, setRepPeriod] = useState('month');
-  const [repFrom, setRepFrom] = useState(localISODate());
-  const [repTo, setRepTo] = useState(localISODate());
+  // Treasury chart state
+  const [cashflowWindow, setCashflowWindow] = useState<14 | 30>(14);
+  const cashflowCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cashflowChartRef = useRef<Chart | null>(null);
 
+  // Quick internal transfer widget state
+  const [qFrom, setQFrom] = useState<FinanceAccountKey>('drawer');
+  const [qTo, setQTo] = useState<FinanceAccountKey>('vault');
+  const [qAmt, setQAmt] = useState('');
+  const [qNote, setQNote] = useState('');
+
+  // Report controls
+  const [repPeriod, setRepPeriod] = useState('month');
+  const [repFrom, setRepFrom] = useState(today);
+  const [repTo, setRepTo] = useState(today);
+
+  // Voucher form state
   const [txCategory, setTxCategory] = useState(initialCategory);
   const [txFrom, setTxFrom] = useState('');
   const [txTo, setTxTo] = useState('drawer');
@@ -126,6 +192,19 @@ export function PaymentsView({
   const [txNote, setTxNote] = useState('');
   const [expenseSubType, setExpenseSubType] = useState('');
 
+  // Inline purchase settlement state
+  const [payPurchaseId, setPayPurchaseId] = useState<string | null>(null);
+  const [payAmt, setPayAmt] = useState('');
+  const [payMode, setPayMode] = useState<FinanceAccountKey>('bank');
+
+  // General ledger search & filter state
+  const [ledgerQ, setLedgerQ] = useState('');
+  const [ledgerCat, setLedgerCat] = useState('all');
+  const [ledgerAcc, setLedgerAcc] = useState('all');
+  const [ledgerFrom, setLedgerFrom] = useState('');
+  const [ledgerTo, setLedgerTo] = useState('');
+  const [confirmDelTxId, setConfirmDelTxId] = useState<string | null>(null);
+
   useEffect(() => {
     if (user.role !== 'Owner') return;
     const unsubTx = subscribeOwnerCollection<FinanceTx>('financeTx', user, setLedger);
@@ -135,6 +214,9 @@ export function PaymentsView({
     const unsubProd = subscribeStoreCollection<Product>('products', user, setProductRows);
     const unsubRet = subscribeStoreCollection<ReturnRecord>('returns', user, setReturnsList);
     const unsubPur = subscribeStoreCollection<PurchaseEntry>('purchases', user, setPurchaseRows);
+    const unsubSup = subscribeStoreCollection<SupplierRecord>('suppliers', user, setSuppliersList);
+    const unsubCust = subscribeStoreCollection<CustomerProfile>('customers', user, setCustomersList);
+    const unsubBook = subscribeStoreCollection<BridalBooking>('bookings', user, setBookingsList);
     const unsubDe = subscribeStoreCollection<DayEndReport>('dayEndReports', user, setCloses);
 
     fetchFinanceConfigOpeningDb()
@@ -142,6 +224,15 @@ export function PaymentsView({
         if (cfg) {
           setOpening(cfg);
           setOpenDraft(cfg);
+        }
+      })
+      .catch(() => undefined);
+
+    fetchFinanceBudgetsDb()
+      .then((b) => {
+        if (b) {
+          setBudgets(b);
+          setBudgetDraft(b);
         }
       })
       .catch(() => undefined);
@@ -154,6 +245,9 @@ export function PaymentsView({
       unsubProd();
       unsubRet();
       unsubPur();
+      unsubSup();
+      unsubCust();
+      unsubBook();
       unsubDe();
     };
   }, [user]);
@@ -168,8 +262,21 @@ export function PaymentsView({
     [people]
   );
 
+  const partySuggestions = useMemo(() => {
+    const names = new Set<string>();
+    suppliersList.forEach((s) => s.name && names.add(s.name));
+    customersList.forEach((c) => c.name && names.add(c.name));
+    partners.forEach((p) => p.name && names.add(p.name));
+    ledger.forEach((l) => l.party && names.add(l.party));
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [suppliersList, customersList, partners, ledger]);
+
   useEffect(() => {
-    if (['income', 'customer_collection', 'partner_capital', 'partner_loan', 'external_loan'].includes(txCategory)) {
+    if (
+      ['income', 'customer_collection', 'partner_capital', 'partner_loan', 'external_loan'].includes(
+        txCategory
+      )
+    ) {
       setTxFrom('');
       if (!txTo) setTxTo('drawer');
     } else if (['supplier_credit', 'customer_credit'].includes(txCategory)) {
@@ -214,7 +321,6 @@ export function PaymentsView({
         if (x.from === key) n -= Number(x.amount) || 0;
         if (x.to === key) n += Number(x.amount) || 0;
       });
-      // Reconcile Staff-processed Cash/UPI returns not present in financeTx
       if (key === 'drawer' || key === 'upi') {
         returnsList.forEach((r) => {
           if (r.date < opening.date || ledgerIdSet.has(r.id)) return;
@@ -225,6 +331,27 @@ export function PaymentsView({
       return n;
     },
     [opening, salesIn, ledger, returnsList, ledgerIdSet]
+  );
+
+  const balMap = useMemo(
+    () =>
+      Object.fromEntries(ACCOUNTS.map(([k]) => [k, balanceOf(k)])) as Record<
+        FinanceAccountKey,
+        number
+      >,
+    [balanceOf]
+  );
+  const totalAvailable = useMemo(
+    () => Object.values(balMap).reduce((a, b) => a + b, 0),
+    [balMap]
+  );
+  const totalOpening = useMemo(
+    () =>
+      (Number(opening.drawer) || 0) +
+      (Number(opening.bank) || 0) +
+      (Number(opening.upi) || 0) +
+      (Number(opening.vault) || 0),
+    [opening]
   );
 
   const debtStats = useMemo(() => {
@@ -240,6 +367,15 @@ export function PaymentsView({
       total(['external_loan_repay', 'other_debt_repay']);
     return { partnerCapital, partnerLoans, externalDebt };
   }, [funding]);
+
+  const inventoryCostValuation = useMemo(
+    () =>
+      sum(
+        productRows,
+        (p) => Math.max(0, Number(p.stock) || 0) * Math.max(0, Number(p.purchasePrice) || 0)
+      ),
+    [productRows]
+  );
 
   const dueStats = useMemo(() => {
     const suppliers: Record<string, number> = {};
@@ -258,28 +394,175 @@ export function PaymentsView({
       if (x.category === 'customer_credit') customers[party] = (customers[party] || 0) + x.amount;
       if (x.category === 'customer_collection') customers[party] = (customers[party] || 0) - x.amount;
     });
-    purchaseRows.forEach((p) => {
-      const rem = Math.max(0, (Number(p.amount) || 0) - (Number(p.paid) || 0));
-      if (rem > 0.009) {
-        const sup = p.supplier || 'Unspecified';
-        purchaseSuppliers[sup] = (purchaseSuppliers[sup] || 0) + rem;
-      }
+
+    const unpaidPurchases = purchaseRows
+      .map((p) => ({
+        ...p,
+        due: Math.max(0, (Number(p.amount) || 0) - (Number(p.paid) || 0)),
+        ageDays: daysBetween(p.date, today),
+      }))
+      .filter((p) => p.due > 0.009)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+    unpaidPurchases.forEach((p) => {
+      const sup = p.supplier || 'Unspecified';
+      purchaseSuppliers[sup] = (purchaseSuppliers[sup] || 0) + p.due;
     });
+
+    const bridalReceivables = bookingsList
+      .filter((b) => b.status !== 'Cancelled')
+      .map((b) => ({
+        ...b,
+        balanceDue: Math.max(0, (Number(b.total) || 0) - (Number(b.advance) || 0)),
+        heldDeposit: b.depositReturned ? 0 : Math.max(0, Number(b.securityDeposit) || 0),
+        ageDays: daysBetween(b.eventDate || b.pickupDate || today, today),
+      }));
+
+    const bridalBalanceTotal = sum(bridalReceivables, (b) => b.balanceDue);
+    const heldDepositsTotal = sum(bridalReceivables, (b) => b.heldDeposit);
+
+    const aging = { b0_15: 0, b16_30: 0, b30_plus: 0 };
+    unpaidPurchases.forEach((p) => {
+      if (p.ageDays <= 15) aging.b0_15 += p.due;
+      else if (p.ageDays <= 30) aging.b16_30 += p.due;
+      else aging.b30_plus += p.due;
+    });
+
     const manualSupplierDue = sum(Object.values(suppliers), (x) => Math.max(0, x));
     const purchaseDue = sum(Object.values(purchaseSuppliers), (x) => Math.max(0, x));
+    const manualCustomerDue = sum(Object.values(customers), (x) => Math.max(0, x));
+
     return {
       supplier: manualSupplierDue + purchaseDue,
       manualSupplierDue,
       purchaseDue,
-      customer: sum(Object.values(customers), (x) => Math.max(0, x)),
+      customer: manualCustomerDue,
+      bridalBalanceTotal,
+      totalReceivables: manualCustomerDue + bridalBalanceTotal,
+      heldDepositsTotal,
       suppliers,
       purchaseSuppliers,
       customers,
+      unpaidPurchases,
+      bridalReceivables: bridalReceivables.filter((b) => b.balanceDue > 0.009 || b.heldDeposit > 0.009),
+      aging,
     };
-  }, [ledger, purchaseRows]);
+  }, [ledger, purchaseRows, bookingsList, today]);
+
+  // 14-day or 30-day Treasury Cashflow Chart Data
+  const cashflowSeries = useMemo(() => {
+    const days: string[] = [];
+    const now = new Date();
+    for (let i = cashflowWindow - 1; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      days.push(localISOFromDate(d));
+    }
+
+    const billCashMap = new Map<string, number>();
+    const billUpiMap = new Map<string, number>();
+    const seenBills = new Set<string>();
+    activeSalesRows.forEach((s, idx) => {
+      const id = s.billNo || s.lineId || `u-${idx}`;
+      if (seenBills.has(id)) return;
+      seenBills.add(id);
+      billCashMap.set(s.date, (billCashMap.get(s.date) || 0) + (Number(s.cashPaid) || 0));
+      billUpiMap.set(s.date, (billUpiMap.get(s.date) || 0) + (Number(s.upiPaid) || 0));
+    });
+
+    const inflow = days.map((dt) => {
+      const salesReceipt = (billCashMap.get(dt) || 0) + (billUpiMap.get(dt) || 0);
+      const ledgerIn = sum(
+        ledger.filter((x) => x.date === dt && Boolean(x.to) && x.category !== 'transfer'),
+        (x) => x.amount
+      );
+      return Number((salesReceipt + ledgerIn).toFixed(2));
+    });
+
+    const outflow = days.map((dt) => {
+      const ledgerOut = sum(
+        ledger.filter((x) => x.date === dt && Boolean(x.from) && x.category !== 'transfer'),
+        (x) => x.amount
+      );
+      const unlinkedRef = sum(
+        returnsList.filter(
+          (r) =>
+            r.date === dt &&
+            !ledgerIdSet.has(r.id) &&
+            (r.refundMode === 'Cash Drawer' || r.refundMode === 'UPI')
+        ),
+        (r) => r.refundAmount
+      );
+      return Number((ledgerOut + unlinkedRef).toFixed(2));
+    });
+
+    return {
+      labels: days.map((dt) => dt.slice(5)),
+      inflow,
+      outflow,
+    };
+  }, [cashflowWindow, activeSalesRows, ledger, returnsList, ledgerIdSet]);
+
+  useEffect(() => {
+    if (activeStep !== 'overview' || !cashflowCanvasRef.current) return;
+    if (cashflowChartRef.current) {
+      cashflowChartRef.current.destroy();
+      cashflowChartRef.current = null;
+    }
+    const ctx = cashflowCanvasRef.current.getContext('2d');
+    if (!ctx) return;
+
+    cashflowChartRef.current = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: cashflowSeries.labels,
+        datasets: [
+          {
+            label: 'Cash & UPI Inflow (₹)',
+            data: cashflowSeries.inflow,
+            backgroundColor: 'rgba(16, 185, 129, 0.72)',
+            borderColor: '#10b981',
+            borderWidth: 1,
+            borderRadius: 4,
+          },
+          {
+            label: 'Outflow / Expenses / Vendors (₹)',
+            data: cashflowSeries.outflow,
+            backgroundColor: 'rgba(225, 29, 72, 0.65)',
+            borderColor: '#e11d48',
+            borderWidth: 1,
+            borderRadius: 4,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 10, font: { size: 11 } } },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { font: { size: 10 } } },
+          y: {
+            beginAtZero: true,
+            ticks: {
+              font: { size: 10 },
+              callback: (v) => '₹' + Number(v).toLocaleString('en-IN'),
+            },
+          },
+        },
+      },
+    });
+
+    return () => {
+      if (cashflowChartRef.current) {
+        cashflowChartRef.current.destroy();
+        cashflowChartRef.current = null;
+      }
+    };
+  }, [activeStep, cashflowSeries]);
 
   const reportData = useMemo(() => {
-    const today = localISODate();
     const now = new Date();
     let from = '';
     let to = today;
@@ -287,7 +570,7 @@ export function PaymentsView({
     else if (repPeriod === 'week') {
       const d = new Date(now);
       d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-      from = d.toISOString().slice(0, 10);
+      from = localISOFromDate(d);
     } else if (repPeriod === 'month') from = `${today.slice(0, 7)}-01`;
     else if (repPeriod === 'quarter') {
       const q = Math.floor(now.getMonth() / 3) * 3;
@@ -333,13 +616,50 @@ export function PaymentsView({
 
     let knownCount = 0;
     let cogs = 0;
+    const gstSlabMap: Record<
+      number,
+      { rate: number; lines: number; taxable: number; cgst: number; sgst: number; totalTax: number; gross: number }
+    > = {};
+
     sales.forEach((x) => {
       const c = getLineCost(x);
       if (c !== null) {
         knownCount++;
         cogs += (Number(x.qty) || 0) * c;
       }
+
+      const rate = Math.max(0, Number(x.gstRate) || 0);
+      const gross = Math.max(0, Number(x.total) || 0);
+      let taxAmt = Number(x.gstAmount);
+      let taxable = 0;
+      let cgst = 0;
+      let sgst = 0;
+      if (Number.isFinite(taxAmt) && taxAmt >= 0 && gross >= taxAmt) {
+        taxable = Number((gross - taxAmt).toFixed(2));
+        cgst = Number((taxAmt / 2).toFixed(2));
+        sgst = Number((taxAmt - cgst).toFixed(2));
+      } else {
+        const g = computeLineGst(gross, rate, true);
+        taxable = g.taxable;
+        taxAmt = g.gstAmount;
+        cgst = g.cgst;
+        sgst = g.sgst;
+      }
+      if (!gstSlabMap[rate]) {
+        gstSlabMap[rate] = { rate, lines: 0, taxable: 0, cgst: 0, sgst: 0, totalTax: 0, gross: 0 };
+      }
+      gstSlabMap[rate].lines += 1;
+      gstSlabMap[rate].taxable += taxable;
+      gstSlabMap[rate].cgst += cgst;
+      gstSlabMap[rate].sgst += sgst;
+      gstSlabMap[rate].totalTax += taxAmt;
+      gstSlabMap[rate].gross += gross;
     });
+
+    const gstSlabs = Object.values(gstSlabMap).sort((a, b) => a.rate - b.rate);
+    const totalGstCollected = sum(gstSlabs, (g) => g.totalTax);
+    const totalTaxableSales = sum(gstSlabs, (g) => g.taxable);
+
     const costCoverage = sales.length ? knownCount / sales.length : 1;
     const missingCostLines = sales.length - knownCount;
 
@@ -412,12 +732,16 @@ export function PaymentsView({
       movements,
       refunds,
       netSales,
+      gstSlabs,
+      totalGstCollected,
+      totalTaxableSales,
       closesCount: closes.filter((x) => inRange(x.date)).length,
     };
   }, [
     repPeriod,
     repFrom,
     repTo,
+    today,
     ledger,
     activeSalesRows,
     returnsList,
@@ -426,6 +750,41 @@ export function PaymentsView({
     balanceOf,
     closes,
   ]);
+
+  // Current month actual expense spend per budget category
+  const monthExpenseActuals = useMemo(() => {
+    const monthPrefix = today.slice(0, 7);
+    const map: Record<string, number> = {};
+    let total = 0;
+    ledger
+      .filter((x) => x.category === 'expense' && (x.date || '').startsWith(monthPrefix))
+      .forEach((e) => {
+        const match = (e.note || '').match(/^\[([^\]]+)\]/);
+        const bucket = match ? match[1] : 'General / Other';
+        const amt = Number(e.amount) || 0;
+        map[bucket] = (map[bucket] || 0) + amt;
+        total += amt;
+      });
+    return { monthPrefix, total, map };
+  }, [ledger, today]);
+
+  // Filtered general ledger rows
+  const filteredLedger = useMemo(() => {
+    const q = ledgerQ.trim().toLowerCase();
+    return [...ledger]
+      .filter((x) => {
+        if (ledgerCat !== 'all' && x.category !== ledgerCat) return false;
+        if (ledgerAcc !== 'all' && x.from !== ledgerAcc && x.to !== ledgerAcc) return false;
+        if (ledgerFrom && (x.date || '') < ledgerFrom) return false;
+        if (ledgerTo && (x.date || '') > ledgerTo) return false;
+        if (q) {
+          const hay = `${x.party} ${x.reference} ${x.note} ${x.category} ${x.createdBy}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [ledger, ledgerQ, ledgerCat, ledgerAcc, ledgerFrom, ledgerTo]);
 
   if (!isOwnerUi) {
     return (
@@ -526,7 +885,7 @@ export function PaymentsView({
       setTxNote('');
       setTxPartnerId('');
       setExpenseSubType('');
-      onToast('Financial transaction saved to Firestore');
+      onToast('Financial voucher saved to Firestore');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save transaction');
     } finally {
@@ -534,669 +893,1534 @@ export function PaymentsView({
     }
   };
 
-  const balMap = Object.fromEntries(
-    ACCOUNTS.map(([k]) => [k, balanceOf(k)])
-  ) as Record<FinanceAccountKey, number>;
-  const totalAvailable = Object.values(balMap).reduce((a, b) => a + b, 0);
-  const currentStepObj = FINANCE_STEPS.find((s) => s.id === activeStep);
+  const handleQuickTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(qAmt);
+    if (!(amt > 0)) return onToast('Enter transfer amount');
+    if (qFrom === qTo) return onToast('Choose two different accounts');
+    if (balMap[qFrom] < amt) {
+      return onToast(`Insufficient ${accountLabel(qFrom)} balance (${money(balMap[qFrom])})`);
+    }
+    setSaving(true);
+    try {
+      await saveFinanceTxDb(user, {
+        date: today,
+        category: 'transfer',
+        from: qFrom,
+        to: qTo,
+        amount: amt,
+        party: 'Internal Transfer',
+        personId: '',
+        reference: '',
+        note: qNote.trim() || `${accountLabel(qFrom)} to ${accountLabel(qTo)}`,
+      });
+      setQAmt('');
+      setQNote('');
+      onToast(`Transferred ${money(amt)} from ${accountLabel(qFrom)} to ${accountLabel(qTo)}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Transfer failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openPrefilledVoucher = (
+    category: string,
+    party = '',
+    amount = '',
+    note = '',
+    fromAcc: FinanceAccountKey | '' = 'bank',
+    toAcc: FinanceAccountKey | '' = ''
+  ) => {
+    setTxCategory(category);
+    setTxParty(party);
+    setTxAmount(amount);
+    setTxNote(note);
+    if (fromAcc) setTxFrom(fromAcc);
+    if (toAcc) setTxTo(toAcc);
+    setActiveStep('transactions');
+  };
+
+  // Balance Sheet totals
+  const totalAssets = totalAvailable + inventoryCostValuation + dueStats.totalReceivables;
+  const totalLiabilities =
+    dueStats.supplier +
+    debtStats.partnerLoans +
+    debtStats.externalDebt +
+    dueStats.heldDepositsTotal;
+  const netEquity = totalAssets - totalLiabilities;
+
+  // Ratios
+  const grossMarginPct =
+    reportData.gross !== null && reportData.netSales > 0
+      ? ((reportData.gross / reportData.netSales) * 100).toFixed(1)
+      : null;
+  const opexRatioPct =
+    reportData.netSales > 0 ? ((reportData.expenses / reportData.netSales) * 100).toFixed(1) : null;
+  const upiSharePct =
+    salesIn.cash + salesIn.upi > 0
+      ? ((salesIn.upi / (salesIn.cash + salesIn.upi)) * 100).toFixed(1)
+      : '0.0';
+
+  const recentCloses = [...closes]
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    .slice(0, 12);
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
-          Finance & Money Management
-        </h1>
-        <p className="text-xs text-[var(--ink-muted)]">
-          Track every rupee across cash drawer, bank, UPI and safe vault — stored in Cloud Firestore.
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
-        {currentStepObj ? (
-          <>
-            <span>Finance</span>
-            <span>›</span>
-            <b className="text-[var(--ink)]">{currentStepObj.title}</b>
-            <button
-              type="button"
-              onClick={() => setActiveStep(null)}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)]"
-            >
-              <ArrowLeft className="h-3 w-3" />
-              All finance steps
-            </button>
-          </>
-        ) : (
-          <>
-            <b className="text-[var(--ink)]">Finance workspace</b>
-            <span>· Choose one step to continue</span>
-          </>
-        )}
-      </div>
-
-      {!activeStep && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {FINANCE_STEPS.map((step) => (
-            <button
-              key={step.id}
-              type="button"
-              onClick={() => setActiveStep(step.id)}
-              className="flex min-h-[84px] flex-col items-start gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg)]"
-            >
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Step {step.n}
-              </span>
-              <b className="text-sm font-bold text-[var(--ink)]">{step.title}</b>
-              <small className="text-xs text-[var(--ink-muted)]">{step.desc}</small>
-            </button>
-          ))}
+      {/* Header Row */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
+            Finance &amp; Treasury Control Centre
+          </h1>
+          <p className="text-xs text-[var(--ink-muted)]">
+            Cash drawer, bank, UPI, safe vault, P&amp;L, GST tax slabs, AP/AR settlements, and budgets.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openPrefilledVoucher('expense')}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Record Entry
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('capital')}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold hover:border-[var(--accent)]"
+          >
+            Capital &amp; Partners
+          </button>
           <button
             type="button"
             onClick={() => onNavigate('dayend')}
-            className="flex min-h-[84px] flex-col items-start justify-center gap-1 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)] sm:col-span-2 lg:col-span-3"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold hover:border-[var(--accent)]"
           >
-            <b className="inline-flex items-center gap-1 text-sm font-bold text-[var(--ink)]">
-              Open day-end closing <ArrowRight className="h-3.5 w-3.5" />
-            </b>
-            <small className="text-xs text-[var(--ink-muted)]">
-              Count drawer cash, verify UPI and close today&apos;s business
-            </small>
+            Day End Register <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
-      )}
+      </div>
 
+      {/* Persistent Top Treasury KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {ACCOUNTS.map(([k, label]) => {
+          const share = totalAvailable > 0 ? Math.max(0, (balMap[k] / totalAvailable) * 100) : 0;
+          return (
+            <div key={k} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                <span>{label}</span>
+                <span className="tabular-nums">{share.toFixed(0)}%</span>
+              </div>
+              <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--ink)]">
+                {money(balMap[k])}
+              </div>
+              <div className="tabular-nums mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                Open {money(opening[k] || 0)}
+              </div>
+            </div>
+          );
+        })}
+        <div className="col-span-2 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-3.5 lg:col-span-1">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+            Total Liquid Funds
+          </div>
+          <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--accent)]">
+            {money(totalAvailable)}
+          </div>
+          <div className="tabular-nums mt-0.5 text-[11px] text-[var(--ink-muted)]">
+            {totalAvailable - totalOpening >= 0 ? '+' : ''}
+            {money(totalAvailable - totalOpening)} since {opening.date}
+          </div>
+        </div>
+      </div>
+
+      {/* Segmented Workspace Navigation */}
+      <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1">
+        {FINANCE_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setActiveStep(t.id)}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+              activeStep === t.id
+                ? 'bg-[var(--accent)] text-white shadow-sm'
+                : 'text-[var(--ink-muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: TREASURY & BALANCE SHEET */}
       {activeStep === 'overview' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            {ACCOUNTS.map(([k, label]) => (
-              <div key={k} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                  {label}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {/* Cashflow Chart */}
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 lg:col-span-8">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--ink)]">
+                    Cash Inflow vs Outflow ({cashflowWindow} Days)
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    POS cash &amp; UPI receipts plus collections vs expenses, supplier payouts &amp; refunds.
+                  </p>
                 </div>
-                <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--ink)]">
-                  {money(balMap[k])}
-                </div>
-                <div className="tabular-nums mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                  Opening {money(opening[k] || 0)}
-                </div>
-              </div>
-            ))}
-            <div className="rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-4">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
-                Total Available Money
-              </div>
-              <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--accent)]">
-                {money(totalAvailable)}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                Drawer + bank + UPI + vault
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--ink)]">
-                  Business Liabilities & Receivables
-                </h2>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  Partner capital is separate from repayable debt.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('capital')}
-                className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--accent)]"
-              >
-                Ownership & Capital
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-              {[
-                ['Partner Capital', debtStats.partnerCapital],
-                ['Partner Loans', debtStats.partnerLoans],
-                ['External Debt', debtStats.externalDebt],
-                ['Supplier Payables', dueStats.supplier],
-                ['Customer Receivables', dueStats.customer],
-              ].map(([lbl, val]) => (
-                <div key={String(lbl)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                    {lbl}
-                  </div>
-                  <div className="tabular-nums mt-1 text-base font-extrabold">{money(val)}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <h2 className="mb-3 text-sm font-bold text-[var(--ink)]">
-              Finance Overview Since Opening Date ({opening.date})
-            </h2>
-            <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-4">
-              {[
-                ['Sales Receipts', salesIn.total],
-                ['Cash Sales', salesIn.cash],
-                ['UPI Sales', salesIn.upi],
-                ['Other Income', sum(ledger.filter((x) => x.category === 'income'), (x) => x.amount)],
-                ['Operating Expenses', sum(ledger.filter((x) => x.category === 'expense'), (x) => x.amount)],
-                ['Supplier Payments', sum(ledger.filter((x) => x.category === 'vendor_payment'), (x) => x.amount)],
-                ['Customer Collections', sum(ledger.filter((x) => x.category === 'customer_collection'), (x) => x.amount)],
-                ['Customer Refunds', sum(ledger.filter((x) => x.category === 'customer_refund'), (x) => x.amount)],
-              ].map(([lbl, val]) => (
-                <div key={String(lbl)} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
-                  <div className="text-[11px] text-[var(--ink-muted)]">{lbl}</div>
-                  <b className="tabular-nums text-sm">{money(val)}</b>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeStep === 'reports' && (
-        <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ink)]">
-                Financial Control Centre & Reports
-              </h2>
-              <p className="text-xs text-[var(--ink-muted)]">
-                Sales, profit, expenses, and cash movement ({reportData.closesCount} closed day(s)).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                downloadCsv(`ladli-finance-report-${reportData.from}-to-${reportData.to}.csv`, [
-                  ['Report period', reportData.mode],
-                  ['From', reportData.from],
-                  ['To', reportData.to],
-                  ['Sales', reportData.salesValue],
-                  ['Cash sales', reportData.cashSales],
-                  ['UPI sales', reportData.upiSales],
-                  ['Refunds', reportData.refunds],
-                  ['Net sales', reportData.netSales],
-                  ['COGS (est)', reportData.cogs],
-                  ['Gross profit', reportData.gross === null ? 'INCOMPLETE' : reportData.gross],
-                  ['Operating expenses', reportData.expenses],
-                  ['Other income', reportData.otherIncome],
-                  ['Net result', reportData.net === null ? 'INCOMPLETE' : reportData.net],
-                  [],
-                  ['Account', 'Money in', 'Money out', 'Net movement', 'Closing'],
-                  ...reportData.movements.map((x) => [x.label, x.ins, x.outs, x.net, x.closing]),
-                ])
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--accent)]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Report period
-              </label>
-              <select
-                value={repPeriod}
-                onChange={(e) => setRepPeriod(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              >
-                <option value="today">Today</option>
-                <option value="week">This week</option>
-                <option value="month">This month</option>
-                <option value="quarter">This quarter</option>
-                <option value="year">This year</option>
-                <option value="all">All records</option>
-                <option value="custom">Custom date range</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                From date
-              </label>
-              <input
-                type="date"
-                disabled={repPeriod !== 'custom'}
-                value={repFrom}
-                onChange={(e) => setRepFrom(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                To date
-              </label>
-              <input
-                type="date"
-                disabled={repPeriod !== 'custom'}
-                value={repTo}
-                onChange={(e) => setRepTo(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">Sales</div>
-              <div className="tabular-nums mt-1 text-lg font-extrabold">{money(reportData.salesValue)}</div>
-              <div className="text-[11px] text-[var(--ink-muted)]">
-                {reportData.bills} bills · {reportData.from} to {reportData.to}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                Gross Profit
-              </div>
-              <div className="tabular-nums mt-1 text-lg font-extrabold">
-                {reportData.gross === null ? 'Incomplete' : money(reportData.gross)}
-              </div>
-              <div className="text-[11px] text-[var(--ink-muted)]">
-                {reportData.gross === null
-                  ? `${reportData.missingCostLines} line(s) missing cost`
-                  : `Less est. cost ${money(reportData.cogs)}`}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                Operating Expenses
-              </div>
-              <div className="tabular-nums mt-1 text-lg font-extrabold">{money(reportData.expenses)}</div>
-              <div className="text-[11px] text-[var(--ink-muted)]">Recorded shop expenses</div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                Est. Net Result
-              </div>
-              <div className="tabular-nums mt-1 text-lg font-extrabold">
-                {reportData.net === null ? 'Incomplete' : money(reportData.net)}
-              </div>
-              <div className="text-[11px] text-[var(--ink-muted)]">Gross + other income − expenses</div>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
-                <tr>
-                  <th className="px-3 py-2">Account</th>
-                  <th className="px-3 py-2 text-right">Money in</th>
-                  <th className="px-3 py-2 text-right">Money out</th>
-                  <th className="px-3 py-2 text-right">Net</th>
-                  <th className="px-3 py-2 text-right">Current balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)] tabular-nums">
-                {reportData.movements.map((m) => (
-                  <tr key={m.key}>
-                    <td className="px-3 py-2 font-semibold">{m.label}</td>
-                    <td className="px-3 py-2 text-right">{money(m.ins)}</td>
-                    <td className="px-3 py-2 text-right">{money(m.outs)}</td>
-                    <td className="px-3 py-2 text-right">{money(m.net)}</td>
-                    <td className="px-3 py-2 text-right font-bold">{money(m.closing)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {reportData.expenseBreakdown.length > 0 && (
-            <div className="rounded-lg border border-[var(--border)] p-3.5">
-              <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Expense Breakdown by Category ({reportData.from} to {reportData.to})
-              </h3>
-              <div className="divide-y divide-[var(--border)] text-xs">
-                {reportData.expenseBreakdown.map(([cat, amt]) => (
-                  <div key={cat} className="flex items-center justify-between py-1.5">
-                    <span className="font-semibold text-[var(--ink)]">{cat}</span>
-                    <b className="tabular-nums text-[var(--bad)]">{money(amt)}</b>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {activeStep === 'transactions' && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
-            Record a Financial Transaction
-          </h2>
-          <p className="mb-3 text-xs text-[var(--ink-muted)]">
-            Transfers do not count as income or expenses. Credit entries track outstanding dues.
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Transaction category
-              </label>
-              <select
-                value={txCategory}
-                onChange={(e) => setTxCategory(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              >
-                {FINANCE_CATEGORIES.map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {txCategory === 'expense' && (
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-semibold text-[var(--ink-muted)]">
-                  Expense Sub-Category (for P&amp;L Breakdown)
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {DEFAULT_EX_TYPES.map((t) => (
+                <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px]">
+                  {([14, 30] as const).map((w) => (
                     <button
-                      key={t}
+                      key={w}
                       type="button"
-                      onClick={() => setExpenseSubType((cur) => (cur === t ? '' : t))}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        expenseSubType === t
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:border-[var(--accent)]'
+                      onClick={() => setCashflowWindow(w)}
+                      className={`rounded-md px-2.5 py-1 font-semibold ${
+                        cashflowWindow === w
+                          ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                          : 'text-[var(--ink-muted)]'
                       }`}
                     >
-                      {t}
+                      {w}D
                     </button>
                   ))}
                 </div>
               </div>
-            )}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                From account
-              </label>
-              <select
-                disabled={fromDisabled}
-                value={txFrom}
-                onChange={(e) => setTxFrom(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+              <div className="h-[240px]">
+                <canvas ref={cashflowCanvasRef} />
+              </div>
+            </div>
+
+            {/* Quick Internal Transfer + Key Ratios */}
+            <div className="space-y-4 lg:col-span-4">
+              <form
+                onSubmit={handleQuickTransfer}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4"
               >
-                <option value="">Outside business / none</option>
-                {ACCOUNTS.map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
+                <div className="mb-2 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[var(--ink)]">Quick Account Transfer</h2>
+                  <div className="flex gap-1 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQFrom('drawer');
+                        setQTo('vault');
+                      }}
+                      className="rounded border border-[var(--border)] px-1.5 py-0.5 font-semibold hover:border-[var(--accent)]"
+                    >
+                      Drawer→Vault
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQFrom('drawer');
+                        setQTo('bank');
+                      }}
+                      className="rounded border border-[var(--border)] px-1.5 py-0.5 font-semibold hover:border-[var(--accent)]"
+                    >
+                      Drawer→Bank
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                      From
+                    </label>
+                    <select
+                      value={qFrom}
+                      onChange={(e) => setQFrom(e.target.value as FinanceAccountKey)}
+                      className="w-full rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      {ACCOUNTS.map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                      To
+                    </label>
+                    <select
+                      value={qTo}
+                      onChange={(e) => setQTo(e.target.value as FinanceAccountKey)}
+                      className="w-full rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      {ACCOUNTS.map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={qAmt}
+                    onChange={(e) => setQAmt(e.target.value)}
+                    placeholder="Amount ₹"
+                    className="tabular-nums w-full rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    value={qNote}
+                    onChange={(e) => setQNote(e.target.value)}
+                    placeholder="Optional note"
+                    className="w-full rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="mt-2.5 w-full rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+                >
+                  {saving ? 'Transferring…' : 'Transfer Funds'}
+                </button>
+              </form>
+
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+                <h2 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Financial Health Ratios
+                </h2>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                    <div className="text-[11px] text-[var(--ink-muted)]">Gross Margin (MTD)</div>
+                    <b className="tabular-nums text-sm">
+                      {grossMarginPct ? `${grossMarginPct}%` : 'Cost incomplete'}
+                    </b>
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                    <div className="text-[11px] text-[var(--ink-muted)]">OpEx / Sales</div>
+                    <b className="tabular-nums text-sm">{opexRatioPct ? `${opexRatioPct}%` : '—'}</b>
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                    <div className="text-[11px] text-[var(--ink-muted)]">Digital UPI Share</div>
+                    <b className="tabular-nums text-sm">{upiSharePct}%</b>
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                    <div className="text-[11px] text-[var(--ink-muted)]">Month Budget Used</div>
+                    <b className="tabular-nums text-sm">
+                      {budgets.monthlyLimit > 0
+                        ? `${Math.min(999, (monthExpenseActuals.total / budgets.monthlyLimit) * 100).toFixed(0)}%`
+                        : 'Not set'}
+                    </b>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                To account
-              </label>
-              <select
-                disabled={toDisabled}
-                value={txTo}
-                onChange={(e) => setTxTo(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+          </div>
+
+          {/* Retail Balance Sheet Snapshot */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[var(--ink)]">Business Assets Position</h2>
+                <span className="tabular-nums text-sm font-extrabold text-[var(--ok)]">
+                  {money(totalAssets)}
+                </span>
+              </div>
+              <div className="divide-y divide-[var(--border)] text-xs">
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Liquid Cash, Bank, UPI &amp; Vault</span>
+                  <b className="tabular-nums">{money(totalAvailable)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">
+                    Inventory Valuation at Cost ({productRows.length} SKUs)
+                  </span>
+                  <b className="tabular-nums">{money(inventoryCostValuation)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Manual Customer Receivables</span>
+                  <b className="tabular-nums">{money(dueStats.customer)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Bridal Studio Pending Balances</span>
+                  <b className="tabular-nums">{money(dueStats.bridalBalanceTotal)}</b>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[var(--ink)]">
+                  Liabilities &amp; Net Business Equity
+                </h2>
+                <span className="tabular-nums text-sm font-extrabold text-[var(--bad)]">
+                  {money(totalLiabilities)}
+                </span>
+              </div>
+              <div className="divide-y divide-[var(--border)] text-xs">
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Supplier Payables (GRN + Manual)</span>
+                  <b className="tabular-nums">{money(dueStats.supplier)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Repayable Partner Loans</span>
+                  <b className="tabular-nums">{money(debtStats.partnerLoans)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">External Business Debt</span>
+                  <b className="tabular-nums">{money(debtStats.externalDebt)}</b>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[var(--ink-muted)]">Refundable Bridal Security Deposits</span>
+                  <b className="tabular-nums">{money(dueStats.heldDepositsTotal)}</b>
+                </div>
+                <div className="flex items-center justify-between pt-3 text-sm font-extrabold">
+                  <span className="text-[var(--ink)]">
+                    Net Equity (Assets − Liabilities) · Partner Capital {money(debtStats.partnerCapital)}
+                  </span>
+                  <span
+                    className={`tabular-nums ${
+                      netEquity >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                    }`}
+                  >
+                    {money(netEquity)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: P&L STATEMENT & GST TAX SUMMARY */}
+      {activeStep === 'reports' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[var(--ink)]">
+                  Profit &amp; Loss Statement &amp; GST Tax Register
+                </h2>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  {reportData.from} to {reportData.to} · {reportData.bills} bills ·{' '}
+                  {reportData.closesCount} day-end close(s)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsv(`ladli-finance-pnl-gst-${reportData.from}-to-${reportData.to}.csv`, [
+                    ['Report period', reportData.mode],
+                    ['From', reportData.from],
+                    ['To', reportData.to],
+                    ['Gross sales', reportData.salesValue],
+                    ['Returns & refunds', reportData.refunds],
+                    ['Net sales', reportData.netSales],
+                    ['COGS (est)', reportData.cogs],
+                    ['Gross profit', reportData.gross === null ? 'INCOMPLETE' : reportData.gross],
+                    ['Other income', reportData.otherIncome],
+                    ['Operating expenses', reportData.expenses],
+                    ['Net operating profit', reportData.net === null ? 'INCOMPLETE' : reportData.net],
+                    [],
+                    ['GST Slab (%)', 'Line Items', 'Taxable Value', 'CGST', 'SGST', 'Total GST', 'Gross Value'],
+                    ...reportData.gstSlabs.map((g) => [
+                      `${g.rate}%`,
+                      g.lines,
+                      Number(g.taxable.toFixed(2)),
+                      Number(g.cgst.toFixed(2)),
+                      Number(g.sgst.toFixed(2)),
+                      Number(g.totalTax.toFixed(2)),
+                      Number(g.gross.toFixed(2)),
+                    ]),
+                    [],
+                    ['Account', 'Money in', 'Money out', 'Net movement', 'Closing'],
+                    ...reportData.movements.map((x) => [x.label, x.ins, x.outs, x.net, x.closing]),
+                  ])
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--accent)]"
               >
-                <option value="">Outside business / none</option>
-                {ACCOUNTS.map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
+                <Download className="h-3.5 w-3.5" />
+                Export P&amp;L + GST CSV
+              </button>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Amount (₹) *
-              </label>
-              <input
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={txAmount}
-                onChange={(e) => setTxAmount(e.target.value)}
-                placeholder="Enter amount"
-                className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Date
-              </label>
-              <input
-                type="date"
-                value={txDate}
-                onChange={(e) => setTxDate(e.target.value)}
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Person / Vendor / Customer / Lender
-              </label>
-              <input
-                value={txParty}
-                onChange={(e) => setTxParty(e.target.value)}
-                placeholder="Name of person or business"
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-            {showPartnerSelect && (
-              <div className="sm:col-span-2">
+
+            <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                  Partner
+                  Report period
                 </label>
                 <select
-                  value={txPartnerId}
-                  onChange={(e) => setTxPartnerId(e.target.value)}
+                  value={repPeriod}
+                  onChange={(e) => setRepPeriod(e.target.value)}
                   className="w-full rounded-lg px-3 py-2 text-xs"
                 >
-                  <option value="">Select partner</option>
-                  {partners.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
+                  <option value="today">Today</option>
+                  <option value="week">This week</option>
+                  <option value="month">This month</option>
+                  <option value="quarter">This quarter</option>
+                  <option value="year">This year</option>
+                  <option value="all">All records</option>
+                  <option value="custom">Custom date range</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  From date
+                </label>
+                <input
+                  type="date"
+                  disabled={repPeriod !== 'custom'}
+                  value={repFrom}
+                  onChange={(e) => setRepFrom(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  To date
+                </label>
+                <input
+                  type="date"
+                  disabled={repPeriod !== 'custom'}
+                  value={repTo}
+                  onChange={(e) => setRepTo(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            {/* P&L Waterfall + Account Movements */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="rounded-lg border border-[var(--border)] p-3.5 lg:col-span-5">
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Income Statement Waterfall
+                </h3>
+                <div className="divide-y divide-[var(--border)] text-xs">
+                  <div className="flex justify-between py-2">
+                    <span>Gross Retail &amp; Quick Sales ({reportData.bills} bills)</span>
+                    <b className="tabular-nums">{money(reportData.salesValue)}</b>
+                  </div>
+                  <div className="flex justify-between py-2 text-[var(--bad)]">
+                    <span>Less: Returns &amp; Refunds</span>
+                    <b className="tabular-nums">− {money(reportData.refunds)}</b>
+                  </div>
+                  <div className="flex justify-between bg-[var(--bg)] px-2 py-2 font-bold">
+                    <span>Net Sales Revenue</span>
+                    <span className="tabular-nums">{money(reportData.netSales)}</span>
+                  </div>
+                  <div className="flex justify-between py-2 text-[var(--ink-muted)]">
+                    <span>
+                      Less: Cost of Goods Sold (COGS)
+                      {reportData.missingCostLines > 0
+                        ? ` · ${reportData.missingCostLines} missing`
+                        : ''}
+                    </span>
+                    <b className="tabular-nums">− {money(reportData.cogs)}</b>
+                  </div>
+                  <div className="flex justify-between py-2 font-bold">
+                    <span>Gross Profit {grossMarginPct ? `(${grossMarginPct}%)` : ''}</span>
+                    <span className="tabular-nums">
+                      {reportData.gross === null ? 'Incomplete' : money(reportData.gross)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-2 text-[var(--ok)]">
+                    <span>Add: Other Business Income</span>
+                    <b className="tabular-nums">+ {money(reportData.otherIncome)}</b>
+                  </div>
+                  <div className="flex justify-between py-2 text-[var(--bad)]">
+                    <span>Less: Shop Operating Expenses</span>
+                    <b className="tabular-nums">− {money(reportData.expenses)}</b>
+                  </div>
+                  <div className="flex justify-between pt-2.5 text-sm font-extrabold">
+                    <span>Net Operating Profit / Loss</span>
+                    <span
+                      className={`tabular-nums ${
+                        (reportData.net ?? 0) >= 0 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                      }`}
+                    >
+                      {reportData.net === null ? 'Incomplete' : money(reportData.net)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4 lg:col-span-7">
+                <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
+                      <tr>
+                        <th className="px-3 py-2">Account</th>
+                        <th className="px-3 py-2 text-right">Money in</th>
+                        <th className="px-3 py-2 text-right">Money out</th>
+                        <th className="px-3 py-2 text-right">Net flow</th>
+                        <th className="px-3 py-2 text-right">Closing balance</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)] tabular-nums">
+                      {reportData.movements.map((m) => (
+                        <tr key={m.key}>
+                          <td className="px-3 py-2 font-semibold">{m.label}</td>
+                          <td className="px-3 py-2 text-right text-[var(--ok)]">{money(m.ins)}</td>
+                          <td className="px-3 py-2 text-right text-[var(--bad)]">{money(m.outs)}</td>
+                          <td className="px-3 py-2 text-right">{money(m.net)}</td>
+                          <td className="px-3 py-2 text-right font-bold">{money(m.closing)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {reportData.expenseBreakdown.length > 0 && (
+                  <div className="rounded-lg border border-[var(--border)] p-3.5">
+                    <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                      Operating Expense Breakdown
+                    </h3>
+                    <div className="space-y-2 text-xs">
+                      {reportData.expenseBreakdown.map(([cat, amt]) => {
+                        const pct =
+                          reportData.expenses > 0 ? Math.min(100, (amt / reportData.expenses) * 100) : 0;
+                        return (
+                          <div key={cat}>
+                            <div className="mb-1 flex items-center justify-between">
+                              <span className="font-semibold text-[var(--ink)]">{cat}</span>
+                              <span className="tabular-nums font-bold text-[var(--bad)]">
+                                {money(amt)} · {pct.toFixed(0)}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--bad)]/80"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* GST Output Tax Summary by Slab */}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--ink)]">
+                  GST Output Tax Liability Summary (GSTR-1 / 3B Helper)
+                </h3>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Taxable value &amp; CGST/SGST split across billed GST slabs for {reportData.from} to{' '}
+                  {reportData.to}.
+                </p>
+              </div>
+              <div className="tabular-nums text-xs font-bold text-[var(--ink)]">
+                Taxable: {money(reportData.totalTaxableSales)} · Total GST:{' '}
+                <span className="text-[var(--accent)]">{money(reportData.totalGstCollected)}</span>
+              </div>
+            </div>
+            {reportData.gstSlabs.length === 0 ? (
+              <div className="py-5 text-center text-xs text-[var(--ink-muted)]">
+                No billed items in this date range.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
+                    <tr>
+                      <th className="px-3 py-2">GST Slab</th>
+                      <th className="px-3 py-2 text-right">Line Items</th>
+                      <th className="px-3 py-2 text-right">Taxable Value</th>
+                      <th className="px-3 py-2 text-right">CGST</th>
+                      <th className="px-3 py-2 text-right">SGST</th>
+                      <th className="px-3 py-2 text-right">Total Tax</th>
+                      <th className="px-3 py-2 text-right">Invoice Gross</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)] tabular-nums">
+                    {reportData.gstSlabs.map((g) => (
+                      <tr key={g.rate}>
+                        <td className="px-3 py-2 font-bold">{g.rate}% GST</td>
+                        <td className="px-3 py-2 text-right">{g.lines}</td>
+                        <td className="px-3 py-2 text-right">{money(g.taxable)}</td>
+                        <td className="px-3 py-2 text-right">{money(g.cgst)}</td>
+                        <td className="px-3 py-2 text-right">{money(g.sgst)}</td>
+                        <td className="px-3 py-2 text-right font-bold text-[var(--accent)]">
+                          {money(g.totalTax)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold">{money(g.gross)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: VOUCHER JOURNAL ENTRY */}
+      {activeStep === 'transactions' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-7">
+            <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
+              Record a Financial Voucher
+            </h2>
+            <p className="mb-3 text-xs text-[var(--ink-muted)]">
+              Transfers move funds cleanly without inflating P&amp;L. Credit entries update AP/AR dues.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Transaction category
+                </label>
+                <select
+                  value={txCategory}
+                  onChange={(e) => setTxCategory(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                >
+                  {FINANCE_CATEGORIES.map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl}
                     </option>
                   ))}
                 </select>
               </div>
-            )}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Reference / Bill No.
-              </label>
-              <input
-                value={txRef}
-                onChange={(e) => setTxRef(e.target.value)}
-                placeholder="Optional"
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Notes / Purpose
-              </label>
-              <input
-                value={txNote}
-                onChange={(e) => setTxNote(e.target.value)}
-                placeholder="What was this transaction for?"
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSaveTx}
-            className="mt-4 w-full min-h-[42px] rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
-          >
-            {saving ? 'Saving…' : 'Save Transaction'}
-          </button>
-        </div>
-      )}
-
-      {activeStep === 'dues' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="space-y-4">
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[var(--ink)]">
-                  Purchase Invoice Payables ({money(dueStats.purchaseDue)})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('purchases')}
-                  className="text-xs font-semibold text-[var(--accent)] hover:underline"
-                >
-                  Pay in Purchases
-                </button>
-              </div>
-              <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                Unpaid balances on supplier GRN / purchase invoices.
-              </p>
-              {Object.entries(dueStats.purchaseSuppliers).length === 0 ? (
-                <div className="py-4 text-center text-xs text-[var(--ink-muted)]">
-                  No unpaid purchase invoices.
-                </div>
-              ) : (
-                <div className="divide-y divide-[var(--border)]">
-                  {Object.entries(dueStats.purchaseSuppliers).map(([n, v]) => (
-                    <div key={n} className="flex items-center justify-between py-2.5 text-xs">
-                      <span className="font-semibold">{n}</span>
-                      <b className="tabular-nums text-[var(--bad)]">{money(v)}</b>
-                    </div>
-                  ))}
+              {txCategory === 'expense' && (
+                <div className="sm:col-span-2">
+                  <label className="mb-1.5 block text-xs font-semibold text-[var(--ink-muted)]">
+                    Expense Sub-Category (tracks against Monthly Budget)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DEFAULT_EX_TYPES.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setExpenseSubType((cur) => (cur === t ? '' : t))}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          expenseSubType === t
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  From account
+                </label>
+                <select
+                  disabled={fromDisabled}
+                  value={txFrom}
+                  onChange={(e) => setTxFrom(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+                >
+                  <option value="">Outside business / none</option>
+                  {ACCOUNTS.map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl} ({money(balMap[k])})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  To account
+                </label>
+                <select
+                  disabled={toDisabled}
+                  value={txTo}
+                  onChange={(e) => setTxTo(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+                >
+                  <option value="">Outside business / none</option>
+                  {ACCOUNTS.map(([k, lbl]) => (
+                    <option key={k} value={k}>
+                      {lbl} ({money(balMap[k])})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={txAmount}
+                  onChange={(e) => setTxAmount(e.target.value)}
+                  placeholder="Enter amount"
+                  className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Person / Vendor / Customer / Lender
+                </label>
+                <input
+                  list="ladli-party-list"
+                  value={txParty}
+                  onChange={(e) => setTxParty(e.target.value)}
+                  placeholder="Start typing supplier, customer or partner name"
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+                <datalist id="ladli-party-list">
+                  {partySuggestions.map((p) => (
+                    <option key={p} value={p} />
+                  ))}
+                </datalist>
+              </div>
+              {showPartnerSelect && (
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                    Partner
+                  </label>
+                  <select
+                    value={txPartnerId}
+                    onChange={(e) => setTxPartnerId(e.target.value)}
+                    className="w-full rounded-lg px-3 py-2 text-xs"
+                  >
+                    <option value="">Select partner</option>
+                    {partners.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Reference / Bill No.
+                </label>
+                <input
+                  value={txRef}
+                  onChange={(e) => setTxRef(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Notes / Purpose
+                </label>
+                <input
+                  value={txNote}
+                  onChange={(e) => setTxNote(e.target.value)}
+                  placeholder="What was this transaction for?"
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-              <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
-                Manual Ledger Supplier Dues ({money(dueStats.manualSupplierDue)})
-              </h2>
-              <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                Credit purchases less manual vendor payments recorded in Finance.
-              </p>
-              {Object.entries(dueStats.suppliers).filter(([, v]) => v > 0.009).length === 0 ? (
-                <div className="py-4 text-center text-xs text-[var(--ink-muted)]">
-                  No outstanding manual supplier balances.
+            {Number(txAmount) > 0 && (
+              <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
+                <span className="font-bold text-[var(--ink)]">Live Balance Impact Preview: </span>
+                {!fromDisabled && txFrom && (
+                  <span className="tabular-nums text-[var(--bad)]">
+                    {accountLabel(txFrom)}: {money(balMap[txFrom as FinanceAccountKey])} →{' '}
+                    {money(balMap[txFrom as FinanceAccountKey] - (Number(txAmount) || 0))}
+                  </span>
+                )}
+                {!fromDisabled && txFrom && !toDisabled && txTo && ' · '}
+                {!toDisabled && txTo && (
+                  <span className="tabular-nums text-[var(--ok)]">
+                    {accountLabel(txTo)}: {money(balMap[txTo as FinanceAccountKey])} →{' '}
+                    {money(balMap[txTo as FinanceAccountKey] + (Number(txAmount) || 0))}
+                  </span>
+                )}
+                {fromDisabled && toDisabled && (
+                  <span className="text-[var(--ink-muted)]">Tracks payable/receivable ledger only</span>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSaveTx}
+              className="mt-4 w-full min-h-[42px] rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+            >
+              {saving ? 'Saving Voucher…' : 'Save Financial Voucher'}
+            </button>
+          </div>
+
+          <div className="space-y-4 lg:col-span-5">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Quick Voucher Templates
+              </h3>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => openPrefilledVoucher('expense', '', '', '', 'drawer', '')}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-left font-semibold hover:border-[var(--accent)]"
+                >
+                  Shop Expense
+                  <div className="text-[11px] font-normal text-[var(--ink-muted)]">Drawer payout</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPrefilledVoucher('vendor_payment', '', '', '', 'bank', '')}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-left font-semibold hover:border-[var(--accent)]"
+                >
+                  Supplier Payout
+                  <div className="text-[11px] font-normal text-[var(--ink-muted)]">From Bank</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPrefilledVoucher('customer_collection', '', '', '', '', 'upi')}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-left font-semibold hover:border-[var(--accent)]"
+                >
+                  Udhaar Collection
+                  <div className="text-[11px] font-normal text-[var(--ink-muted)]">Into UPI</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPrefilledVoucher('transfer', 'Internal Transfer', '', '', 'drawer', 'vault')}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-left font-semibold hover:border-[var(--accent)]"
+                >
+                  Cash Drop to Vault
+                  <div className="text-[11px] font-normal text-[var(--ink-muted)]">Drawer → Vault</div>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Today&apos;s Vouchers ({ledger.filter((x) => x.date === today).length})
+              </h3>
+              {ledger.filter((x) => x.date === today).length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--ink-muted)]">
+                  No manual finance vouchers recorded today.
                 </div>
               ) : (
-                <div className="divide-y divide-[var(--border)]">
-                  {Object.entries(dueStats.suppliers)
-                    .filter(([, v]) => v > 0.009)
-                    .map(([n, v]) => (
-                      <div key={n} className="flex items-center justify-between py-2.5 text-xs">
-                        <span className="font-semibold">{n}</span>
-                        <b className="tabular-nums text-[var(--bad)]">{money(v)}</b>
+                <div className="divide-y divide-[var(--border)] text-xs">
+                  {ledger
+                    .filter((x) => x.date === today)
+                    .slice(0, 8)
+                    .map((x) => (
+                      <div key={x.id} className="flex items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">
+                            {FINANCE_CATEGORIES.find((c) => c[0] === x.category)?.[1] || x.category}
+                          </div>
+                          <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                            {x.party || x.note || '—'}
+                          </div>
+                        </div>
+                        <b className="tabular-nums shrink-0">{money(x.amount)}</b>
                       </div>
                     ))}
                 </div>
               )}
             </div>
           </div>
+        </div>
+      )}
 
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-            <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
-              Customer Receivables ({money(dueStats.customer)})
-            </h2>
-            <p className="mb-3 text-xs text-[var(--ink-muted)]">
-              Customer credit / udhaar less collections received against customer names.
-            </p>
-            {Object.entries(dueStats.customers).filter(([, v]) => v > 0.009).length === 0 ? (
-              <div className="py-6 text-center text-xs text-[var(--ink-muted)]">
-                No pending customer receivables.
+      {/* TAB 4: AP & AR DUES + AGING + INLINE SETTLEMENTS */}
+      {activeStep === 'dues' && (
+        <div className="space-y-4">
+          {/* Summary KPI Row */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Accounts Payable (AP)
               </div>
-            ) : (
-              <div className="divide-y divide-[var(--border)]">
-                {Object.entries(dueStats.customers)
-                  .filter(([, v]) => v > 0.009)
-                  .map(([n, v]) => (
-                    <div key={n} className="flex items-center justify-between py-2.5 text-xs">
-                      <span className="font-semibold">{n}</span>
-                      <b className="tabular-nums text-[var(--ok)]">{money(v)}</b>
+              <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--bad)]">
+                {money(dueStats.supplier)}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">
+                GRN {money(dueStats.purchaseDue)} · Manual {money(dueStats.manualSupplierDue)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Accounts Receivable (AR)
+              </div>
+              <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--ok)]">
+                {money(dueStats.totalReceivables)}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">
+                Udhaar {money(dueStats.customer)} · Bridal {money(dueStats.bridalBalanceTotal)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Bridal Security Deposits
+              </div>
+              <div className="tabular-nums mt-1 text-xl font-extrabold text-[var(--ink)]">
+                {money(dueStats.heldDepositsTotal)}
+              </div>
+              <div className="text-[11px] text-[var(--ink-muted)]">Refundable on return</div>
+            </div>
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                GRN Payable Aging
+              </div>
+              <div className="tabular-nums mt-1 text-xs font-bold text-[var(--ink)]">
+                0–15d: {money(dueStats.aging.b0_15)}
+              </div>
+              <div className="tabular-nums text-[11px] text-[var(--bad)]">
+                16–30d: {money(dueStats.aging.b16_30)} · 30d+: {money(dueStats.aging.b30_plus)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Purchase Invoice Payables with Inline Pay */}
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[var(--ink)]">
+                    Unpaid Purchase Invoices ({money(dueStats.purchaseDue)})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('purchases')}
+                    className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    Open Purchases
+                  </button>
+                </div>
+                <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                  Pay supplier balances directly from here — posts automatically to Finance Ledger.
+                </p>
+                {dueStats.unpaidPurchases.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-[var(--ink-muted)]">
+                    All supplier GRN invoices are settled.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)]">
+                    {dueStats.unpaidPurchases.map((p) => {
+                      const isSettling = payPurchaseId === p.id;
+                      return (
+                        <div key={p.id} className="py-2.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <b>{p.supplier}</b>{' '}
+                              <span className="font-data text-[var(--ink-muted)]">
+                                · {p.invoice || p.id} · {fmtDate(p.date)} ({p.ageDays}d)
+                              </span>
+                              <div className="tabular-nums text-[11px] text-[var(--ink-muted)]">
+                                Total {money(p.amount)} · Paid {money(p.paid)}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <b className="tabular-nums text-[var(--bad)]">{money(p.due)}</b>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPayPurchaseId(isSettling ? null : p.id);
+                                  setPayAmt(String(p.due));
+                                  setPayMode('bank');
+                                }}
+                                className="rounded border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
+                              >
+                                {isSettling ? 'Close' : 'Pay'}
+                              </button>
+                            </div>
+                          </div>
+                          {isSettling && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+                              <input
+                                type="number"
+                                min="0.01"
+                                max={p.due}
+                                step="0.01"
+                                value={payAmt}
+                                onChange={(e) => setPayAmt(e.target.value)}
+                                className="tabular-nums w-28 rounded border border-[var(--border)] px-2 py-1 text-xs"
+                              />
+                              <select
+                                value={payMode}
+                                onChange={(e) => setPayMode(e.target.value as FinanceAccountKey)}
+                                className="rounded border border-[var(--border)] px-2 py-1 text-xs"
+                              >
+                                {ACCOUNTS.map(([k, lbl]) => (
+                                  <option key={k} value={k}>
+                                    {lbl} ({money(balMap[k])})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={async () => {
+                                  const amt = Number(payAmt) || 0;
+                                  if (!(amt > 0) || amt > p.due + 0.01) {
+                                    return onToast('Enter a valid amount up to invoice due');
+                                  }
+                                  if (balMap[payMode] < amt) {
+                                    return onToast(`Insufficient ${accountLabel(payMode)} balance`);
+                                  }
+                                  setSaving(true);
+                                  try {
+                                    await recordPurchasePaymentDb(user, p, amt, payMode);
+                                    setPayPurchaseId(null);
+                                    onToast(`Paid ${money(amt)} to ${p.supplier}`);
+                                  } catch (err) {
+                                    onToast(err instanceof Error ? err.message : 'Payment failed');
+                                  } finally {
+                                    setSaving(false);
+                                  }
+                                }}
+                                className="rounded bg-[var(--accent)] px-3 py-1 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+                              >
+                                Confirm Payment
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+                <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
+                  Manual Ledger Supplier Dues ({money(dueStats.manualSupplierDue)})
+                </h2>
+                <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                  Credit purchases recorded directly in Finance less vendor payments.
+                </p>
+                {Object.entries(dueStats.suppliers).filter(([, v]) => v > 0.009).length === 0 ? (
+                  <div className="py-4 text-center text-xs text-[var(--ink-muted)]">
+                    No outstanding manual supplier balances.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)]">
+                    {Object.entries(dueStats.suppliers)
+                      .filter(([, v]) => v > 0.009)
+                      .map(([n, v]) => (
+                        <div key={n} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                          <span className="font-semibold">{n}</span>
+                          <div className="flex items-center gap-2">
+                            <b className="tabular-nums text-[var(--bad)]">{money(v)}</b>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrefilledVoucher(
+                                  'vendor_payment',
+                                  n,
+                                  String(v),
+                                  `Supplier dues settlement · ${n}`,
+                                  'bank',
+                                  ''
+                                )
+                              }
+                              className="rounded border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
+                            >
+                              Settle
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Receivables Column: Bridal Studio + Customer Udhaar */}
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[var(--ink)]">
+                    Bridal Studio Receivables &amp; Deposits ({money(dueStats.bridalBalanceTotal)})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('bookings')}
+                    className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    Manage Bookings
+                  </button>
+                </div>
+                <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                  Active bridal orders/rentals with pending balance or held security deposits.
+                </p>
+                {dueStats.bridalReceivables.length === 0 ? (
+                  <div className="py-4 text-center text-xs text-[var(--ink-muted)]">
+                    No pending bridal booking balances or deposits.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)]">
+                    {dueStats.bridalReceivables.map((b) => (
+                      <div key={b.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                        <div>
+                          <b>{b.name}</b>{' '}
+                          <span className="text-[var(--ink-muted)]">
+                            · {b.bookingType} · Event {fmtDate(b.eventDate || b.pickupDate)}
+                          </span>
+                          <div className="text-[11px] text-[var(--ink-muted)]">
+                            Total {money(b.total)} · Advance {money(b.advance)}
+                            {b.heldDeposit > 0 ? ` · Held Deposit ${money(b.heldDeposit)}` : ''}
+                          </div>
+                        </div>
+                        <b className="tabular-nums text-[var(--ok)]">
+                          {b.balanceDue > 0 ? `Due ${money(b.balanceDue)}` : 'Deposit Held'}
+                        </b>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+                <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
+                  Customer Udhaar Receivables ({money(dueStats.customer)})
+                </h2>
+                <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                  Customer credit less collections received against customer names.
+                </p>
+                {Object.entries(dueStats.customers).filter(([, v]) => v > 0.009).length === 0 ? (
+                  <div className="py-6 text-center text-xs text-[var(--ink-muted)]">
+                    No pending customer receivables.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)]">
+                    {Object.entries(dueStats.customers)
+                      .filter(([, v]) => v > 0.009)
+                      .map(([n, v]) => (
+                        <div key={n} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                          <span className="font-semibold">{n}</span>
+                          <div className="flex items-center gap-2">
+                            <b className="tabular-nums text-[var(--ok)]">{money(v)}</b>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrefilledVoucher(
+                                  'customer_collection',
+                                  n,
+                                  String(v),
+                                  `Customer balance collection · ${n}`,
+                                  '',
+                                  'upi'
+                                )
+                              }
+                              className="rounded border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
+                            >
+                              Collect
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: MONTHLY EXPENSE BUDGETS */}
+      {activeStep === 'budgets' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-5">
+              <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
+                Monthly Operating Expense Caps
+              </h2>
+              <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                Set spending limits for each expense head. Saved securely to Firestore for Owner oversight.
+              </p>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                    Overall Monthly Shop Expense Cap (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={budgetDraft.monthlyLimit || ''}
+                    onChange={(e) =>
+                      setBudgetDraft((d) => ({
+                        ...d,
+                        monthlyLimit: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    placeholder="e.g. 60000"
+                    className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {BUDGET_CATEGORIES.map((cat) => (
+                    <div key={cat}>
+                      <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+                        {cat} (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="100"
+                        value={budgetDraft.categoryLimits[cat] || ''}
+                        onChange={(e) =>
+                          setBudgetDraft((d) => ({
+                            ...d,
+                            categoryLimits: {
+                              ...d.categoryLimits,
+                              [cat]: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          }))
+                        }
+                        placeholder="No cap"
+                        className="tabular-nums w-full rounded-lg px-2.5 py-1.5 text-xs"
+                      />
                     </div>
                   ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    await saveFinanceBudgetsDb(user, budgetDraft);
+                    setBudgets(budgetDraft);
+                    onToast('Expense budgets saved to Firestore');
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : 'Could not save budgets');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="mt-4 w-full min-h-[40px] rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+              >
+                {saving ? 'Saving Budgets…' : 'Save Monthly Budgets'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-7">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--ink)]">
+                    Budget vs Actual ({monthExpenseActuals.monthPrefix})
+                  </h2>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    Spent {money(monthExpenseActuals.total)} of{' '}
+                    {budgets.monthlyLimit > 0 ? money(budgets.monthlyLimit) : 'uncapped budget'}
+                  </p>
+                </div>
+                {budgets.monthlyLimit > 0 && (
+                  <span
+                    className={`tabular-nums text-xs font-bold ${
+                      monthExpenseActuals.total > budgets.monthlyLimit
+                        ? 'text-[var(--bad)]'
+                        : 'text-[var(--ok)]'
+                    }`}
+                  >
+                    {monthExpenseActuals.total > budgets.monthlyLimit
+                      ? `Over by ${money(monthExpenseActuals.total - budgets.monthlyLimit)}`
+                      : `Remaining ${money(budgets.monthlyLimit - monthExpenseActuals.total)}`}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3 text-xs">
+                {BUDGET_CATEGORIES.map((cat) => {
+                  const spent = monthExpenseActuals.map[cat] || 0;
+                  const cap = budgets.categoryLimits[cat] || 0;
+                  const pct = cap > 0 ? Math.min(100, (spent / cap) * 100) : spent > 0 ? 100 : 0;
+                  const over = cap > 0 && spent > cap;
+                  const warn = cap > 0 && !over && pct >= 80;
+                  return (
+                    <div key={cat} className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="font-bold text-[var(--ink)]">{cat}</span>
+                        <span className="tabular-nums">
+                          <b className={over ? 'text-[var(--bad)]' : 'text-[var(--ink)]'}>
+                            {money(spent)}
+                          </b>{' '}
+                          <span className="text-[var(--ink-muted)]">
+                            / {cap > 0 ? money(cap) : 'No limit'}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="h-2 overflow-hidden rounded-full bg-[var(--surface)]">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            over
+                              ? 'bg-[var(--bad)]'
+                              : warn
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${cap > 0 ? pct : spent > 0 ? 15 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: OPENING BALANCES & DAY-END RECONCILIATION */}
+      {activeStep === 'setup' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-5">
+            <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">Set Opening Balances</h2>
+            <p className="mb-3 text-xs text-[var(--ink-muted)]">
+              Enter actual balances as of the opening date. Sales &amp; vouchers after this date update live balances.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Opening Date
+                </label>
+                <input
+                  type="date"
+                  value={openDraft.date}
+                  onChange={(e) => setOpenDraft((d) => ({ ...d, date: e.target.value }))}
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              {ACCOUNTS.map(([k, lbl]) => (
+                <div key={k}>
+                  <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                    {lbl} (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={openDraft[k]}
+                    onChange={(e) =>
+                      setOpenDraft((d) => ({ ...d, [k]: Math.max(0, Number(e.target.value) || 0) }))
+                    }
+                    className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                if (!openDraft.date) return onToast('Select an opening date');
+                setSaving(true);
+                try {
+                  await saveOpeningConfigDb(openDraft);
+                  setOpening(openDraft);
+                  onToast('Opening balances saved to Firestore');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not save opening balances');
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="mt-4 w-full min-h-[40px] rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : 'Save Opening Balances'}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-7">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-[var(--ink)]">
+                  Day-End Cash &amp; UPI Reconciliation Audit ({recentCloses.length})
+                </h2>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Variance between expected system register balances and counted cash / verified bank UPI.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('dayend')}
+                className="text-xs font-semibold text-[var(--accent)] hover:underline"
+              >
+                Open Day End
+              </button>
+            </div>
+            {recentCloses.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
+                No day-end closings submitted yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Staff</th>
+                      <th className="px-3 py-2 text-right">Cash Counted</th>
+                      <th className="px-3 py-2 text-right">Cash Diff</th>
+                      <th className="px-3 py-2 text-right">UPI Verified</th>
+                      <th className="px-3 py-2 text-right">UPI Diff</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)] tabular-nums">
+                    {recentCloses.map((de) => (
+                      <tr key={de.id}>
+                        <td className="px-3 py-2 font-data font-semibold">{de.date}</td>
+                        <td className="px-3 py-2">{de.closedBy}</td>
+                        <td className="px-3 py-2 text-right">{money(de.closingCash)}</td>
+                        <td
+                          className={`px-3 py-2 text-right font-bold ${
+                            Math.abs(de.cashDiff || 0) < 0.01 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                          }`}
+                        >
+                          {money(de.cashDiff || 0)}
+                        </td>
+                        <td className="px-3 py-2 text-right">{money(de.closingUpi)}</td>
+                        <td
+                          className={`px-3 py-2 text-right font-bold ${
+                            Math.abs(de.upiDiff || 0) < 0.01 ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                          }`}
+                        >
+                          {money(de.upiDiff || 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
         </div>
       )}
 
-      {activeStep === 'setup' && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">Set Opening Balances</h2>
-          <p className="mb-3 text-xs text-[var(--ink-muted)]">
-            Enter actual balances as of the opening date. Sales after this date are added automatically.
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                Opening Date
-              </label>
-              <input
-                type="date"
-                value={openDraft.date}
-                onChange={(e) => setOpenDraft((d) => ({ ...d, date: e.target.value }))}
-                className="w-full rounded-lg px-3 py-2 text-xs"
-              />
-            </div>
-            {ACCOUNTS.map(([k, lbl]) => (
-              <div key={k}>
-                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-                  {lbl} opening balance (₹)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={openDraft[k]}
-                  onChange={(e) =>
-                    setOpenDraft((d) => ({ ...d, [k]: Math.max(0, Number(e.target.value) || 0) }))
-                  }
-                  className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
-                />
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={async () => {
-              if (!openDraft.date) return onToast('Select an opening date');
-              setSaving(true);
-              try {
-                await saveOpeningConfigDb(openDraft);
-                setOpening(openDraft);
-                onToast('Opening balances saved to Firestore');
-              } catch (err) {
-                onToast(err instanceof Error ? err.message : 'Could not save opening balances');
-              } finally {
-                setSaving(false);
-              }
-            }}
-            className="mt-4 min-h-[40px] rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
-          >
-            {saving ? 'Saving…' : 'Save Opening Balances'}
-          </button>
-        </div>
-      )}
-
+      {/* TAB 7: SEARCHABLE GENERAL LEDGER */}
       {activeStep === 'history' && (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-[var(--ink)]">
-                Financial Transaction Ledger ({ledger.length})
+                General Financial Ledger ({filteredLedger.length} of {ledger.length})
               </h2>
-              <p className="text-xs text-[var(--ink-muted)]">Latest 100 entries from Cloud Firestore.</p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Search, filter by account or category, audit debits/credits, and export CSV.
+              </p>
             </div>
             <button
               type="button"
               onClick={() =>
-                downloadCsv('ladli-finance-ledger.csv', [
-                  ['date', 'category', 'from', 'to', 'amount', 'party', 'reference', 'note'],
-                  ...ledger.map((x) => [
+                downloadCsv('ladli-general-ledger.csv', [
+                  ['date', 'category', 'from', 'to', 'amount', 'party', 'reference', 'note', 'createdBy'],
+                  ...filteredLedger.map((x) => [
                     x.date,
                     x.category,
                     x.from,
@@ -1205,54 +2429,166 @@ export function PaymentsView({
                     x.party,
                     x.reference,
                     x.note,
+                    x.createdBy,
                   ]),
                 ])
               }
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--accent)]"
             >
               <Download className="h-3.5 w-3.5" />
-              Export CSV
+              Export Filtered CSV
             </button>
           </div>
-          {ledger.length === 0 ? (
+
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="relative lg:col-span-2">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+              <input
+                value={ledgerQ}
+                onChange={(e) => setLedgerQ(e.target.value)}
+                placeholder="Search party, ref, note…"
+                className="w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
+              />
+            </div>
+            <select
+              value={ledgerCat}
+              onChange={(e) => setLedgerCat(e.target.value)}
+              className="rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <option value="all">All Categories</option>
+              {FINANCE_CATEGORIES.map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+            <select
+              value={ledgerAcc}
+              onChange={(e) => setLedgerAcc(e.target.value)}
+              className="rounded-lg px-2.5 py-1.5 text-xs"
+            >
+              <option value="all">All Accounts</option>
+              {ACCOUNTS.map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-1.5">
+              <input
+                type="date"
+                value={ledgerFrom}
+                onChange={(e) => setLedgerFrom(e.target.value)}
+                aria-label="Filter from date"
+                className="w-1/2 rounded-lg px-2 py-1.5 text-xs"
+              />
+              <input
+                type="date"
+                value={ledgerTo}
+                onChange={(e) => setLedgerTo(e.target.value)}
+                aria-label="Filter to date"
+                className="w-1/2 rounded-lg px-2 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+
+          {filteredLedger.length === 0 ? (
             <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
-              No finance transactions recorded yet.
+              No matching finance transactions.
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border)]">
-              {[...ledger]
-                .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-                .slice(0, 100)
-                .map((x) => {
-                  const cat = FINANCE_CATEGORIES.find((c) => c[0] === x.category)?.[1] || x.category;
-                  const move =
-                    x.from && x.to
-                      ? `${accountLabel(x.from)} → ${accountLabel(x.to)}`
-                      : x.from
-                      ? `${accountLabel(x.from)} → Outside`
-                      : x.to
-                      ? `Outside → ${accountLabel(x.to)}`
-                      : 'No cash movement';
-                  return (
-                    <div key={x.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-bold text-[var(--ink)]">{cat}</div>
-                        <div className="text-[var(--ink-muted)]">
-                          {fmtDate(x.date)} · {x.party || 'No party'} · {move}
-                        </div>
-                        {(x.note || x.reference) && (
+            <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
+                  <tr>
+                    <th className="px-3 py-2">Date</th>
+                    <th className="px-3 py-2">Category &amp; Party</th>
+                    <th className="px-3 py-2">Account Movement</th>
+                    <th className="px-3 py-2 text-right">Amount</th>
+                    <th className="px-3 py-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {filteredLedger.slice(0, 150).map((x) => {
+                    const cat = FINANCE_CATEGORIES.find((c) => c[0] === x.category)?.[1] || x.category;
+                    const move =
+                      x.from && x.to
+                        ? `${accountLabel(x.from)} → ${accountLabel(x.to)}`
+                        : x.from
+                        ? `${accountLabel(x.from)} → Outside`
+                        : x.to
+                        ? `Outside → ${accountLabel(x.to)}`
+                        : 'Credit Ledger Only';
+                    const isIn = Boolean(x.to) && !x.from;
+                    const isOut = Boolean(x.from) && !x.to;
+                    const isConfirm = confirmDelTxId === x.id;
+                    return (
+                      <tr key={x.id}>
+                        <td className="whitespace-nowrap px-3 py-2 font-data text-[var(--ink-muted)]">
+                          {fmtDate(x.date)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-[var(--ink)]">{cat}</div>
                           <div className="text-[11px] text-[var(--ink-muted)]">
-                            {x.note}
+                            {x.party || 'No party'}
                             {x.reference ? ` · Ref: ${x.reference}` : ''}
+                            {x.note ? ` · ${x.note}` : ''}
                           </div>
-                        )}
-                      </div>
-                      <b className="tabular-nums shrink-0 font-bold text-[var(--ink)]">
-                        {money(x.amount)}
-                      </b>
-                    </div>
-                  );
-                })}
+                        </td>
+                        <td className="px-3 py-2 text-[var(--ink-muted)]">{move}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums">
+                          <span
+                            className={`inline-flex items-center gap-0.5 ${
+                              isIn ? 'text-[var(--ok)]' : isOut ? 'text-[var(--bad)]' : 'text-[var(--ink)]'
+                            }`}
+                          >
+                            {isIn && <ArrowUpRight className="h-3 w-3" />}
+                            {isOut && <ArrowDownRight className="h-3 w-3" />}
+                            {money(x.amount)}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {isConfirm ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteFinanceTxDb(user, x.id);
+                                    setConfirmDelTxId(null);
+                                    onToast('Voucher deleted from Firestore');
+                                  } catch (err) {
+                                    onToast(err instanceof Error ? err.message : 'Delete failed');
+                                  }
+                                }}
+                                className="rounded bg-[var(--bad)] px-2 py-0.5 text-[11px] font-bold text-white"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDelTxId(null)}
+                                className="rounded border border-[var(--border)] px-2 py-0.5 text-[11px]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelTxId(x.id)}
+                              title="Delete voucher"
+                              className="rounded border border-[var(--border)] p-1 text-[var(--ink-muted)] hover:border-[var(--bad)] hover:text-[var(--bad)]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

@@ -4,13 +4,18 @@ import {
   ArrowRight,
   Ban,
   Check,
+  Copy,
   Download,
   Eye,
+  EyeOff,
   IndianRupee,
+  KeyRound,
   MessageCircle,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Store,
@@ -18,10 +23,10 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
 import type {
   ActivityRecord,
   BridalBooking,
+  CreatedAccountResult,
   CustomerProfile,
   DayEndReport,
   Product,
@@ -48,27 +53,29 @@ import {
   sum,
 } from '../lib/storage';
 import {
-  OperationType,
-  STORE_ID,
-  db,
-  formatAccountHandle,
-  handleFirestoreError,
-  resolveAuthEmail,
-} from '../lib/firebase';
+  buildWaMeUrl,
+  cleanWhatsAppDigits,
+  fetchWaStatus,
+  formatPosReceiptMessage,
+  sendWaDirectMessage,
+} from '../lib/whatsapp';
+import { formatAccountHandle, resolveAuthEmail } from '../lib/firebase';
 import {
   adjustCustomerPointsDb,
+  createStaffAccountByOwnerDb,
   deleteBookingDb,
   deletePurchaseDb,
   deleteSupplierDb,
   effectiveUserRole,
   fetchOwnerCollectionOnce,
+  fetchStaffDirectoryDb,
   fetchStoreCollectionOnce,
   inviteStaffDb,
   isBootstrapEmail,
   isPrimaryOwnerSession,
-  isVerifiedEmailOwnerSession,
   recordBookingPaymentDb,
   recordPurchasePaymentDb,
+  removeUserProfileDb,
   saveBookingDb,
   saveCustomerDb,
   savePurchaseDb,
@@ -108,8 +115,13 @@ export function SalesHistoryView({
   const [voidReason, setVoidReason] = useState('');
   const [voidBusy, setVoidBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [waConnected, setWaConnected] = useState(false);
+  const [sendingBillNo, setSendingBillNo] = useState<string | null>(null);
 
   useEffect(() => {
+    fetchWaStatus()
+      .then((s) => setWaConnected(s.status === 'connected'))
+      .catch(() => setWaConnected(false));
     setLoading(true);
     const unsub = subscribeStoreCollection<SaleRecord>('sales', user, (data) => {
       setRows(
@@ -219,19 +231,31 @@ export function SalesHistoryView({
     });
   };
 
-  const waUrl = (b: (typeof bills)[number]) => {
-    const digits = b.customerPhone.replace(/\D/g, '');
-    const prefix = digits.length >= 10 ? `https://wa.me/91${digits.slice(-10)}` : 'https://wa.me/';
-    const itemsText = b.lines.map((l) => `- ${l.itemName} × ${l.qty} = ₹${l.total}`).join('\n');
-    const text = `Namaste ${b.customerName}!\nThank you for shopping at *${storeConfig.name || STORE_CONFIG.name}*.\nBill: *${b.billNo}* (${b.date})\n${itemsText}\n*Total Paid: ₹${b.netTotal.toFixed(2)}*\nVisit again!`;
-    return `${prefix}?text=${encodeURIComponent(text)}`;
-  };
+  const waMessageForBill = (b: (typeof bills)[number]) =>
+    formatPosReceiptMessage({
+      store: storeConfig || STORE_CONFIG,
+      billNo: b.billNo,
+      date: b.date,
+      customerName: b.customerName,
+      lines: b.lines.map((l) => ({
+        name: l.itemName,
+        qty: l.qty,
+        total: Number(l.total) || 0,
+      })),
+      discount: b.discount,
+      totalPaid: b.netTotal,
+      cashPaid: b.cashPaid,
+      upiPaid: b.upiPaid,
+    });
+
+  const waUrl = (b: (typeof bills)[number]) =>
+    buildWaMeUrl(b.customerPhone, waMessageForBill(b)) ||
+    `https://wa.me/?text=${encodeURIComponent(waMessageForBill(b))}`;
 
   const handleExportGstCsv = () => {
     const activeLines = filtered.filter((x) => x.voided !== true);
     if (!activeLines.length) return onToast('No active sale lines to export');
-    downloadCsv(
-      `ladli-gst-sales-${localISODate()}.csv`,
+    downloadCsv(`ladli-gst-sales-${localISODate()}.csv`, [
       [
         'Bill No',
         'Date',
@@ -250,7 +274,7 @@ export function SalesHistoryView({
         'UPI Paid',
         'Sold By',
       ],
-      activeLines.map((l) => [
+      ...activeLines.map((l) => [
         l.billNo,
         l.date,
         l.time,
@@ -267,8 +291,8 @@ export function SalesHistoryView({
         l.cashPaid,
         l.upiPaid,
         l.soldBy,
-      ])
-    );
+      ]),
+    ]);
     onToast('GST Sales CSV exported');
   };
 
@@ -416,6 +440,31 @@ export function SalesHistoryView({
                     <Printer className="h-3 w-3" />
                     A4 Invoice
                   </button>
+                  {waConnected && cleanWhatsAppDigits(b.customerPhone).length >= 10 && (
+                    <button
+                      type="button"
+                      disabled={sendingBillNo === b.billNo}
+                      onClick={async () => {
+                        setSendingBillNo(b.billNo);
+                        try {
+                          await sendWaDirectMessage({
+                            phone: b.customerPhone,
+                            message: waMessageForBill(b),
+                            context: `Bill Reprint ${b.billNo}`,
+                          });
+                          onToast(`Bill ${b.billNo} sent directly via WhatsApp Web`);
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : 'Direct WhatsApp send failed');
+                        } finally {
+                          setSendingBillNo(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                    >
+                      <Send className="h-3 w-3" />
+                      {sendingBillNo === b.billNo ? 'Sending…' : 'Send Direct'}
+                    </button>
+                  )}
                   <a
                     href={waUrl(b)}
                     target="_blank"
@@ -423,7 +472,7 @@ export function SalesHistoryView({
                     className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:border-emerald-500 dark:text-emerald-400"
                   >
                     <MessageCircle className="h-3 w-3" />
-                    WhatsApp Bill
+                    {waConnected ? 'wa.me' : 'WhatsApp Bill'}
                   </a>
                   {isOwner && !b.voided && (
                     <button
@@ -550,6 +599,14 @@ export function BookingsView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToast
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [waConnected, setWaConnected] = useState(false);
+  const [sendingBookingId, setSendingBookingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchWaStatus()
+      .then((s) => setWaConnected(s.status === 'connected'))
+      .catch(() => setWaConnected(false));
+  }, []);
 
   const [payingBookingId, setPayingBookingId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
@@ -938,12 +995,11 @@ export function BookingsView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToast
                 Boolean(b.returnDate) &&
                 b.returnDate < today &&
                 !['Returned', 'Delivered', 'Cancelled'].includes(b.status || '');
-              const digits = b.phone.replace(/\D/g, '');
+              const digits = cleanWhatsAppDigits(b.phone);
+              const reminderText = `Namaste ${b.name}, friendly reminder from *${storeConfig.name || STORE_CONFIG.name}* regarding your bridal ${b.bookingType.toLowerCase()} (${b.items}). Event: ${b.eventDate || 'TBD'}. Balance due: ₹${due}.`;
               const waHref =
                 digits.length >= 10
-                  ? `https://wa.me/91${digits.slice(-10)}?text=${encodeURIComponent(
-                      `Namaste ${b.name}, friendly reminder from ${storeConfig.name || STORE_CONFIG.name} regarding your bridal ${b.bookingType.toLowerCase()} (${b.items}). Balance due: ₹${due}.`
-                    )}`
+                  ? `https://wa.me/${digits}?text=${encodeURIComponent(reminderText)}`
                   : '';
 
               return (
@@ -1070,15 +1126,42 @@ export function BookingsView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToast
                       Print Slip
                     </button>
                     {waHref && (
-                      <a
-                        href={waHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
-                      >
-                        <MessageCircle className="h-3 w-3" />
-                        WhatsApp
-                      </a>
+                      <>
+                        {waConnected && (
+                          <button
+                            type="button"
+                            disabled={sendingBookingId === b.id}
+                            onClick={async () => {
+                              setSendingBookingId(b.id);
+                              try {
+                                await sendWaDirectMessage({
+                                  phone: b.phone,
+                                  message: reminderText,
+                                  context: `Bridal ${b.bookingType}`,
+                                });
+                                onToast(`Bridal reminder sent directly to ${b.name}`);
+                              } catch (err) {
+                                onToast(err instanceof Error ? err.message : 'Send failed');
+                              } finally {
+                                setSendingBookingId(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                          >
+                            <Send className="h-3 w-3" />
+                            {sendingBookingId === b.id ? 'Sending…' : 'Send Direct'}
+                          </button>
+                        )}
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          {waConnected ? 'wa.me' : 'WhatsApp'}
+                        </a>
+                      </>
                     )}
                     {confirmDeleteId === b.id ? (
                       <div className="flex items-center gap-1">
@@ -1194,8 +1277,13 @@ export function CustomersView({
   const [pref, setPref] = useState('Not specified');
   const [segment, setSegment] = useState('Regular');
   const [saving, setSaving] = useState(false);
+  const [waConnected, setWaConnected] = useState(false);
+  const [waQuickBusy, setWaQuickBusy] = useState(false);
 
   useEffect(() => {
+    fetchWaStatus()
+      .then((s) => setWaConnected(s.status === 'connected'))
+      .catch(() => setWaConnected(false));
     const unsubCust = subscribeStoreCollection<CustomerProfile>('customers', user, setCustomers);
     const unsubSales = subscribeStoreCollection<SaleRecord>('sales', user, setSales);
     return () => {
@@ -1249,10 +1337,9 @@ export function CustomersView({
 
   const handleExportCsv = () => {
     if (!custs.length) return onToast('No customers to export');
-    downloadCsv(
-      `customers-${localISODate()}.csv`,
+    downloadCsv(`customers-${localISODate()}.csv`, [
       ['Name', 'Phone', 'Tier', 'Segment', 'Visits', 'Total Spent', 'Loyalty Points', 'Birthday', 'Anniversary', 'Preference'],
-      custs.map((c) => [
+      ...custs.map((c) => [
         c.name,
         c.phone,
         getTier(Number(c.spent) || 0),
@@ -1263,8 +1350,8 @@ export function CustomersView({
         c.dob || '',
         c.anniversary || '',
         c.preference || '',
-      ])
-    );
+      ]),
+    ]);
     onToast(`Exported ${custs.length} customer(s)`);
   };
 
@@ -1538,17 +1625,44 @@ export function CustomersView({
               >
                 Save Points
               </button>
-              <a
-                href={`https://wa.me/91${selectedCustomer.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(
-                  `Namaste ${selectedCustomer.name}! Special festive offers & new bridal arrivals await you at ${storeConfig.name || STORE_CONFIG.name}.`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-400"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                WhatsApp
-              </a>
+              <div className="ml-auto flex items-center gap-1.5">
+                {waConnected && cleanWhatsAppDigits(selectedCustomer.phone).length >= 10 && (
+                  <button
+                    type="button"
+                    disabled={waQuickBusy}
+                    onClick={async () => {
+                      setWaQuickBusy(true);
+                      try {
+                        await sendWaDirectMessage({
+                          phone: selectedCustomer.phone,
+                          message: `Namaste ${selectedCustomer.name}! Special festive offers & new bridal arrivals await you at *${storeConfig.name || STORE_CONFIG.name}*. You have ${selectedCustomer.points || 0} loyalty points ready to redeem!`,
+                          context: 'Customer Greeting',
+                        });
+                        onToast(`WhatsApp greeting sent directly to ${selectedCustomer.name}`);
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : 'Direct send failed');
+                      } finally {
+                        setWaQuickBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {waQuickBusy ? 'Sending…' : 'Send Direct'}
+                  </button>
+                )}
+                <a
+                  href={`https://wa.me/91${selectedCustomer.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(
+                    `Namaste ${selectedCustomer.name}! Special festive offers & new bridal arrivals await you at ${storeConfig.name || STORE_CONFIG.name}.`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-400"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  {waConnected ? 'wa.me' : 'WhatsApp'}
+                </a>
+              </div>
             </div>
 
             <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
@@ -2522,11 +2636,10 @@ export function AnalyticsView({ user, onNavigate, onToast }: OpsProps) {
   }, [sales, products, days]);
 
   const handleExportAnalyticsCsv = () => {
-    downloadCsv(
-      `analytics-top-skus-${analysis.from}-to-${analysis.end}.csv`,
+    downloadCsv(`analytics-top-skus-${analysis.from}-to-${analysis.end}.csv`, [
       ['SKU ID', 'Product Name', 'Units Sold', 'Revenue'],
-      analysis.topSku.map((s) => [s.id, s.name, s.qty, Number(s.value.toFixed(2))])
-    );
+      ...analysis.topSku.map((s) => [s.id, s.name, s.qty, Number(s.value.toFixed(2))]),
+    ]);
     onToast(`Exported ${days}-day top SKU performance CSV`);
   };
 
@@ -2773,10 +2886,9 @@ export function ReportsView({ user, onNavigate, onToast }: OpsProps) {
 
   const handleInventoryValuationCsv = () => {
     if (!products.length) return onToast('No products to export');
-    downloadCsv(
-      `inventory-valuation-${localISODate()}.csv`,
+    downloadCsv(`inventory-valuation-${localISODate()}.csv`, [
       ['SKU', 'Brand', 'Name', 'Category', 'Stock', 'Cost Price', 'Selling Price', 'MRP', 'Stock Cost Value', 'Stock Retail Value', 'HSN', 'GST %'],
-      products.map((p) => [
+      ...products.map((p) => [
         p.id,
         p.brand || '',
         p.name,
@@ -2789,8 +2901,8 @@ export function ReportsView({ user, onNavigate, onToast }: OpsProps) {
         Number(((Number(p.stock) || 0) * (Number(p.price) || 0)).toFixed(2)),
         p.hsnCode || '',
         p.gstRate ?? 0,
-      ])
-    );
+      ]),
+    ]);
     onToast(`Exported ${products.length} SKU valuation rows`);
   };
 
@@ -3008,7 +3120,7 @@ export function AddHubView({
   );
 }
 
-export function StaffMgmtView({ user, onToast }: OpsProps) {
+export function StaffMgmtView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToast }: OpsProps) {
   const isOwnerUi = effectiveUserRole(user) === 'Owner';
   const canManageDirectory = isPrimaryOwnerSession(user);
 
@@ -3016,65 +3128,47 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
   const [invites, setInvites] = useState<StaffInviteRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const [entryMode, setEntryMode] = useState<'create' | 'invite'>('create');
+  const [newName, setNewName] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [newRole, setNewRole] = useState<UserRole>('Staff');
+  const [newTarget, setNewTarget] = useState('');
+  const [syncOnCreate, setSyncOnCreate] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [createdCreds, setCreatedCreds] = useState<(CreatedAccountResult & { password: string }) | null>(
+    null
+  );
+
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<UserRole>('Staff');
   const [syncing, setSyncing] = useState(false);
 
-  const loadDirectory = useCallback(async () => {
-    if (!canManageDirectory) return;
-    setLoading(true);
-    try {
-      const verifiedOwner = isVerifiedEmailOwnerSession();
-      const usersQ = verifiedOwner
-        ? query(collection(db, 'users'), where('storeId', '==', STORE_ID))
-        : query(
-            collection(db, 'users'),
-            where('storeId', '==', STORE_ID),
-            where('ownerUid', '==', user.uid)
-          );
-      const invitesQ = verifiedOwner
-        ? query(collection(db, 'staffInvites'), where('storeId', '==', STORE_ID))
-        : query(
-            collection(db, 'staffInvites'),
-            where('storeId', '==', STORE_ID),
-            where('createdByUid', '==', user.uid)
-          );
-      const [uSnap, iSnap] = await Promise.all([getDocs(usersQ), getDocs(invitesQ)]);
-      setUsers(
-        uSnap.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: d.id,
-            name: String(data.name || ''),
-            email: String(data.email || ''),
-            role: (data.role as UserRole) || 'Staff',
-            active: Boolean(data.active),
-            monthlyTarget: Number(data.monthlyTarget) || 0,
-          };
-        })
-      );
-      setInvites(
-        iSnap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            email: String(data.email || ''),
-            name: String(data.name || ''),
-            role: (data.role as UserRole) || 'Staff',
-            active: Boolean(data.active),
-          };
-        })
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'users');
-    } finally {
-      setLoading(false);
-    }
-  }, [canManageDirectory, user.uid]);
+  const [editingUid, setEditingUid] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+
+  const loadDirectory = useCallback(
+    async (forceRefresh = false) => {
+      if (!canManageDirectory) return;
+      setLoading(true);
+      try {
+        const res = await fetchStaffDirectoryDb(user, forceRefresh);
+        setUsers(res.users);
+        setInvites(res.invites);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Unable to load staff directory');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [canManageDirectory, user, onToast]
+  );
 
   useEffect(() => {
-    loadDirectory();
+    loadDirectory(false);
   }, [loadDirectory]);
 
   if (!isOwnerUi) {
@@ -3112,91 +3206,349 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
     }
   };
 
+  const generateStrongPassword = () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const caps = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+    let out = caps[Math.floor(Math.random() * caps.length)];
+    for (let i = 0; i < 6; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    out += String(Math.floor(10 + Math.random() * 89));
+    setNewPassword(out);
+    setShowPassword(true);
+  };
+
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !newUsername.trim()) {
+      return onToast('Enter both full name and login username');
+    }
+    if (newPassword.length < 6) {
+      return onToast('Password must be at least 6 characters');
+    }
+    setCreating(true);
+    try {
+      const res = await createStaffAccountByOwnerDb(user, {
+        username: newUsername,
+        password: newPassword,
+        name: newName,
+        role: newRole,
+        monthlyTarget: Number(newTarget) || 0,
+        syncAccess: syncOnCreate,
+      });
+      setCreatedCreds({ ...res, password: newPassword });
+      setNewName('');
+      setNewUsername('');
+      setNewPassword('');
+      setNewTarget('');
+      setNewRole('Staff');
+      await loadDirectory(true);
+      onToast(`Account created for @${res.username} without signing you out`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create account');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const copyCreds = async (creds: CreatedAccountResult & { password: string }) => {
+    const storeName = storeConfig?.name || STORE_CONFIG.name;
+    const txt = `Orbit ERP Login — ${storeName}\nName: ${creds.name}\nRole: ${creds.role}\nUsername: ${creds.username}\nPassword: ${creds.password}`;
+    try {
+      await navigator.clipboard.writeText(txt);
+      onToast('Login credentials copied to clipboard');
+    } catch {
+      onToast('Copy failed — please note down the username and password shown');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
-            Staff Access &amp; Invites
+            Staff Accounts &amp; Login Access
           </h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            Pre-approve staff usernames for billing, approve pending sign-ups, and manage monthly targets.
+            Create staff or co-owner logins with username &amp; password, set sales targets, and manage access.
           </p>
         </div>
         <button
           type="button"
           disabled={syncing}
           onClick={syncAllActiveStaff}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           {syncing ? 'Syncing Store Access…' : 'Sync Access Across Store Records'}
         </button>
       </div>
 
-      {/* Invite Form */}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-          <UserPlus className="h-4 w-4 text-[var(--accent)]" />
-          Pre-Approve Staff Username
-        </h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-              Staff Username *
-            </label>
-            <input
-              type="text"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="e.g. priya"
-              className="w-full rounded-lg px-3 py-2 text-xs"
-            />
+      {/* Created Account Credential Slip */}
+      {createdCreds && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50/70 p-4 dark:bg-emerald-950/20">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-sm font-extrabold text-emerald-800 dark:text-emerald-300">
+                <Check className="h-4 w-4" />
+                Account Created &amp; Active — Share Login Credentials
+              </div>
+              <p className="mt-0.5 text-xs text-emerald-900/80 dark:text-emerald-200/80">
+                Your own owner session stayed signed in. Share these credentials once with {createdCreds.name}:
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => copyCreds(createdCreds)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Credentials
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedCreds(null)}
+                className="rounded-lg border border-emerald-600/30 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-              Staff Name *
-            </label>
-            <input
-              value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
-              placeholder="e.g. Priya Sharma"
-              className="w-full rounded-lg px-3 py-2 text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">Role</label>
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as UserRole)}
-              className="w-full rounded-lg px-3 py-2 text-xs"
-            >
-              <option value="Staff">Staff</option>
-              <option value="Owner">Owner</option>
-            </select>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-emerald-500/20 bg-[var(--surface)] p-3 text-xs sm:grid-cols-4">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">Staff Name</span>
+              <div className="font-bold text-[var(--ink)]">{createdCreds.name}</div>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">Username</span>
+              <div className="font-data font-bold text-[var(--ink)]">{createdCreds.username}</div>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">Password</span>
+              <div className="font-data font-bold text-[var(--accent)]">{createdCreds.password}</div>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">Role &amp; Target</span>
+              <div className="font-semibold text-[var(--ink)]">
+                {createdCreds.role} · {money(createdCreds.monthlyTarget)}
+              </div>
+            </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={async () => {
-            const resolved = resolveAuthEmail(inviteEmail);
-            if (!resolved || !inviteName.trim()) {
-              return onToast('Enter a valid username and staff name');
-            }
-            try {
-              await inviteStaffDb(resolved, inviteName.trim(), inviteRole);
-              setInviteEmail('');
-              setInviteName('');
-              await loadDirectory();
-              onToast('Staff username pre-approved — ask staff to Create Account with this username');
-            } catch (err) {
-              onToast(err instanceof Error ? err.message : 'Invite failed');
-            }
-          }}
-          className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white"
-        >
-          Save Invite
-        </button>
+      )}
+
+      {/* Account Provisioning Card */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+            <h2 className="text-sm font-bold text-[var(--ink)]">Provision Store User</h2>
+          </div>
+          <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setEntryMode('create')}
+              className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                entryMode === 'create'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Create Username &amp; Password
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode('invite')}
+              className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                entryMode === 'invite'
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+              }`}
+            >
+              Pre-Approve Username Only
+            </button>
+          </div>
+        </div>
+
+        {entryMode === 'create' ? (
+          <form onSubmit={handleCreateAccount} className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Full Name *
+                </label>
+                <input
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="e.g. Priya Sharma"
+                  required
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Login Username *
+                </label>
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="e.g. priya or counter1"
+                  required
+                  autoComplete="off"
+                  className="font-data w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[var(--ink-muted)]">
+                    Password (min 6) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={generateStrongPassword}
+                    className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    Generate
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Enter password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    className="font-data w-full rounded-lg py-2 pl-3 pr-9 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  >
+                    {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Account Role
+                </label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as UserRole)}
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                >
+                  <option value="Staff">Staff (POS, Inventory, Bookings)</option>
+                  <option value="Owner">Owner (Full Finance &amp; Admin)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Monthly Target (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="500"
+                  value={newTarget}
+                  onChange={(e) => setNewTarget(e.target.value)}
+                  placeholder="0"
+                  className="tabular-nums w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-muted)]">
+                <input
+                  type="checkbox"
+                  checked={syncOnCreate}
+                  onChange={(e) => setSyncOnCreate(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                />
+                Immediately share existing store products, bookings &amp; customers with this account
+              </label>
+              <button
+                type="submit"
+                disabled={creating}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                {creating ? 'Creating Account…' : 'Create Login Account'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div>
+            <p className="mb-3 text-xs text-[var(--ink-muted)]">
+              Pre-approve a username so a staff member can choose their own password from the Sign-In screen.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Staff Username *
+                </label>
+                <input
+                  type="text"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="e.g. priya"
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Staff Name *
+                </label>
+                <input
+                  value={inviteName}
+                  onChange={(e) => setInviteName(e.target.value)}
+                  placeholder="e.g. Priya Sharma"
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
+                  Role
+                </label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as UserRole)}
+                  className="w-full rounded-lg px-3 py-2 text-xs"
+                >
+                  <option value="Staff">Staff</option>
+                  <option value="Owner">Owner</option>
+                </select>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const resolved = resolveAuthEmail(inviteEmail);
+                if (!resolved || !inviteName.trim()) {
+                  return onToast('Enter a valid username and staff name');
+                }
+                try {
+                  await inviteStaffDb(resolved, inviteName.trim(), inviteRole);
+                  setInviteEmail('');
+                  setInviteName('');
+                  await loadDirectory(true);
+                  onToast('Staff username pre-approved — ask staff to Create Account with this username');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Invite failed');
+                }
+              }}
+              className="mt-3 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)]"
+            >
+              Save Pre-Approval
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Registered Users */}
@@ -3207,8 +3559,8 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
           </h2>
           <button
             type="button"
-            onClick={loadDirectory}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-semibold"
+            onClick={() => loadDirectory(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--accent)]"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -3217,23 +3569,67 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
         <div className="divide-y divide-[var(--border)]">
           {users.map((u) => {
             const selfBootstrap = u.uid === user.uid || isBootstrapEmail(u.email);
+            const isEditingName = editingUid === u.uid;
+            const isConfirmingRemove = confirmRemoveUid === u.uid;
             return (
               <div key={u.uid} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <b>{u.name}</b>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        u.active
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                      }`}
-                    >
-                      {u.active ? 'Active' : 'Pending Approval'}
-                    </span>
-                  </div>
+                <div className="min-w-0">
+                  {isEditingName ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={editingName}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        className="rounded border border-[var(--border)] px-2 py-1 text-xs"
+                        placeholder="Display name"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!editingName.trim()) return onToast('Enter a display name');
+                          await updateUserAccessDb(u.uid, { name: editingName.trim() });
+                          setEditingUid(null);
+                          await loadDirectory(true);
+                          onToast('Display name updated');
+                        }}
+                        className="rounded bg-[var(--accent)] px-2 py-1 text-[11px] font-bold text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingUid(null)}
+                        className="rounded border border-[var(--border)] px-2 py-1 text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <b>{u.name}</b>
+                      {!selfBootstrap && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingUid(u.uid);
+                            setEditingName(u.name);
+                          }}
+                          title="Edit display name"
+                          className="text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          u.active ? 'text-[var(--ok)]' : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        · {u.active ? 'Active' : 'Pending Approval'}
+                      </span>
+                    </div>
+                  )}
                   <div className="font-data text-[11px] text-[var(--ink-muted)]">
-                    {formatAccountHandle(u.email)} · {u.role} · Target {money(u.monthlyTarget)}
+                    @{formatAccountHandle(u.email)} · {u.role} · Target {money(u.monthlyTarget)}
                   </div>
                 </div>
                 {!selfBootstrap && (
@@ -3242,7 +3638,7 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
                       value={u.role}
                       onChange={async (e) => {
                         await updateUserAccessDb(u.uid, { role: e.target.value as UserRole });
-                        await loadDirectory();
+                        await loadDirectory(true);
                         onToast('Role updated');
                       }}
                       className="rounded border border-[var(--border)] px-2 py-1 text-[11px]"
@@ -3259,7 +3655,7 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
                         const val = Number(e.target.value) || 0;
                         if (val !== u.monthlyTarget) {
                           await updateUserAccessDb(u.uid, { monthlyTarget: val });
-                          await loadDirectory();
+                          await loadDirectory(true);
                           onToast('Target updated');
                         }
                       }}
@@ -3269,13 +3665,49 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
                       type="button"
                       onClick={async () => {
                         await updateUserAccessDb(u.uid, { active: !u.active });
-                        await loadDirectory();
+                        await loadDirectory(true);
                         onToast(u.active ? 'Account paused' : 'Account approved! Click Sync Access.');
                       }}
                       className="rounded border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
                     >
                       {u.active ? 'Pause' : 'Approve'}
                     </button>
+                    {isConfirmingRemove ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await removeUserProfileDb(user, u.uid);
+                              setConfirmRemoveUid(null);
+                              await loadDirectory(true);
+                              onToast(`Revoked store access for ${u.name}`);
+                            } catch (err) {
+                              onToast(err instanceof Error ? err.message : 'Could not remove access');
+                            }
+                          }}
+                          className="rounded bg-[var(--bad)] px-2 py-1 text-[11px] font-bold text-white"
+                        >
+                          Confirm Revoke
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveUid(null)}
+                          className="rounded border border-[var(--border)] px-2 py-1 text-[11px]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveUid(u.uid)}
+                        title="Revoke and remove store profile"
+                        className="rounded border border-[var(--border)] p-1 text-[var(--ink-muted)] hover:border-[var(--bad)] hover:text-[var(--bad)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -3287,7 +3719,7 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
       {/* Pending / Pre-approved Invites */}
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-3 text-sm font-bold text-[var(--ink)]">
-          Pre-Approved Invites ({invites.length})
+          Username Invites Registry ({invites.length})
         </h2>
         {invites.length === 0 ? (
           <div className="py-4 text-xs text-[var(--ink-muted)]">No invites created yet.</div>
@@ -3298,7 +3730,7 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
                 <div>
                   <b>{inv.name}</b> ·{' '}
                   <span className="font-data text-[var(--ink-muted)]">
-                    {formatAccountHandle(inv.email)}
+                    @{formatAccountHandle(inv.email)}
                   </span>
                   <div className="text-[11px] text-[var(--ink-muted)]">
                     Role: {inv.role} · {inv.active ? 'Invite Active' : 'Revoked'}
@@ -3308,10 +3740,10 @@ export function StaffMgmtView({ user, onToast }: OpsProps) {
                   type="button"
                   onClick={async () => {
                     await toggleStaffInviteDb(inv.id, !inv.active);
-                    await loadDirectory();
+                    await loadDirectory(true);
                     onToast(inv.active ? 'Invite revoked' : 'Invite enabled');
                   }}
-                  className="rounded border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold"
+                  className="rounded border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
                 >
                   {inv.active ? 'Revoke' : 'Enable'}
                 </button>
@@ -3392,24 +3824,27 @@ export function DbViewerView({ user, onToast }: OpsProps) {
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [loading, setLoading] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!isOwnerUi) return;
-    setLoading(true);
-    try {
-      const meta = FIRESTORE_COLLECTIONS.find((c) => c.name === tbl);
-      const data = meta?.ownerOnly
-        ? await fetchOwnerCollectionOnce<Record<string, unknown>>(tbl)
-        : await fetchStoreCollectionOnce<Record<string, unknown>>(tbl, user);
-      setRows(data);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to inspect collection');
-    } finally {
-      setLoading(false);
-    }
-  }, [tbl, isOwnerUi, user, onToast]);
+  const load = useCallback(
+    async (forceRefresh = false) => {
+      if (!isOwnerUi) return;
+      setLoading(true);
+      try {
+        const meta = FIRESTORE_COLLECTIONS.find((c) => c.name === tbl);
+        const data = meta?.ownerOnly
+          ? await fetchOwnerCollectionOnce<Record<string, unknown>>(tbl, forceRefresh)
+          : await fetchStoreCollectionOnce<Record<string, unknown>>(tbl, user, forceRefresh);
+        setRows(data);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Failed to inspect collection');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [tbl, isOwnerUi, user, onToast]
+  );
 
   useEffect(() => {
-    load();
+    load(false);
   }, [load]);
 
   if (!isOwnerUi) {
@@ -3445,7 +3880,7 @@ export function DbViewerView({ user, onToast }: OpsProps) {
           <button
             type="button"
             disabled={loading}
-            onClick={load}
+            onClick={() => load(true)}
             className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
           >
             {loading ? 'Loading…' : 'Refresh'}
@@ -3530,10 +3965,10 @@ export function SettingsView({
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
-          Settings & Store Profile
+          Orbit ERP · {storeConfig.name || 'Ladli Beauty'} Settings
         </h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          Manage store GSTIN &amp; invoice branding, loyalty rules, Staff Preview, and sample data tools.
+          Manage store GSTIN &amp; invoice branding, loyalty rules, Staff Preview, and live custom domain readiness.
         </p>
       </div>
 
@@ -3785,6 +4220,57 @@ export function SettingsView({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+        <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
+          Live Store &amp; Custom Domain Checklist
+        </h2>
+        <p className="mb-3 text-xs text-[var(--ink-muted)]">
+          Orbit ERP runs on your Cloud Run service and Firestore database. To open the shared link or your custom domain (e.g., erp.ladlibeauty.com) outside this editor without a 404 Page Not Found error, deploy/publish the app first and complete these steps:
+        </p>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">
+          <div className="min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              {typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-')
+                ? 'Private Builder Preview URL'
+                : 'Current Live Endpoint'}
+            </span>
+            <div className="truncate font-data font-semibold text-[var(--ink)]">
+              {typeof window !== 'undefined' ? window.location.origin : ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              if (typeof window === 'undefined') return;
+              try {
+                await navigator.clipboard.writeText(window.location.origin);
+                onToast('URL copied');
+              } catch {
+                onToast('Copy failed');
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
+          >
+            <Copy className="h-3 w-3" />
+            Copy URL
+          </button>
+        </div>
+        <ol className="space-y-1.5 text-xs text-[var(--ink-muted)]">
+          <li>
+            <b className="text-[var(--ink)]">1. Publish Shared App:</b> Click <b>Deploy / Share</b> in Google AI Studio so the public <span className="font-data">ais-pre-…run.app</span> service builds and serves live counter logins (otherwise opening that link returns <i>Page not found</i>).
+          </li>
+          <li>
+            <b className="text-[var(--ink)]">2. Map Custom Domain DNS:</b> In Google Cloud Console → <b>Cloud Run → Manage Custom Domains</b>, bind your domain to the deployed Cloud Run service and add the CNAME / A records at your registrar.
+          </li>
+          <li>
+            <b className="text-[var(--ink)]">3. Authorize Firebase Sign-In:</b> In Firebase Console → <b>Authentication → Settings → Authorized domains</b>, add your live domain so Owner &amp; Staff logins work seamlessly.
+          </li>
+          <li>
+            <b className="text-[var(--ink)]">4. Store Counter Setup:</b> Keep <b>Email/Password</b> enabled in Firebase Auth, create counter logins in <b>Staff Management</b>, and pair the store phone in <b>WhatsApp Web</b>.
+          </li>
+        </ol>
       </div>
     </div>
   );
