@@ -674,6 +674,7 @@ export function subscribeStoreConfigDb(
                 vipTierSpend: Number.isFinite(Number(d.vipTierSpend))
                   ? Number(d.vipTierSpend)
                   : DEFAULT_STORE_CONFIG.vipTierSpend,
+                waBridgeUrl: typeof d.waBridgeUrl === 'string' ? d.waBridgeUrl : '',
               };
             })();
         storeConfigPool.cfg = nextCfg;
@@ -736,6 +737,7 @@ export async function saveStoreConfigDb(user: UserSession, cfg: StoreConfig): Pr
     loyaltyPointValue: Math.max(0, Math.min(100, Number(cfg.loyaltyPointValue) || 0)),
     goldTierSpend: Math.max(0, Number(cfg.goldTierSpend) || 0),
     vipTierSpend: Math.max(0, Number(cfg.vipTierSpend) || 0),
+    waBridgeUrl: clip(cfg.waBridgeUrl || '', 300),
     updatedByUid: actorUid,
     updatedAt: serverTimestamp(),
   };

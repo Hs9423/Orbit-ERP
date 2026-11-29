@@ -74,14 +74,15 @@ export function formatPosReceiptMessage(params: {
 }
 
 const WA_API_BASE_KEY = 'ladli_wa_api_base';
+const DEFAULT_WA_API_BASE = 'https://baileys-bridge-production-4be8a33d.up.railway.app';
 
 export function getWaApiBase(): string {
   try {
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(WA_API_BASE_KEY) || '' : '';
-    const raw = (saved || (import.meta.env.VITE_WA_API_BASE as string) || '').trim();
+    const raw = (saved || (import.meta.env.VITE_WA_API_BASE as string) || DEFAULT_WA_API_BASE).trim();
     return raw.replace(/\/+$/, '');
   } catch {
-    return '';
+    return DEFAULT_WA_API_BASE;
   }
 }
 
