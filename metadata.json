@@ -1,0 +1,6 @@
+{
+  "name": "Ladli Beauty | Retail ERP",
+  "description": "Retail ERP, POS billing, barcode and QR inventory, bridal studio CRM, and financial control centre for Ladli Beauty, Agra.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

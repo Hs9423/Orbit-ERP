@@ -1,0 +1,600 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated store owner or staff profile with verified role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["Owner", "Staff"] },
+        "active": { "type": "boolean" },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "monthlyTarget": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "active", "storeId", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Owner-managed invite granting store access to a staff username or email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["Owner", "Staff"] },
+        "active": { "type": "boolean" },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "storeId", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Store profile, GSTIN, invoice settings, and loyalty configuration.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "instagram": { "type": "string", "maxLength": 160 },
+        "instagramHandle": { "type": "string", "maxLength": 64 },
+        "mapsUrl": { "type": "string", "maxLength": 200 },
+        "gstin": { "type": "string", "maxLength": 24 },
+        "exchangeDays": { "type": "number" },
+        "invoiceFooter": { "type": "string", "maxLength": 300 },
+        "taxInclusive": { "type": "boolean" },
+        "loyaltyEarnPer100": { "type": "number" },
+        "loyaltyPointValue": { "type": "number" },
+        "goldTierSpend": { "type": "number" },
+        "vipTierSpend": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "address", "phone", "exchangeDays", "taxInclusive", "loyaltyEarnPer100", "loyaltyPointValue", "updatedByUid", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Retail SKU in Ladli Beauty inventory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "brand": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "shadeVariant": { "type": "string", "maxLength": 120 },
+        "materialSkinType": { "type": "string", "maxLength": 120 },
+        "rackLocation": { "type": "string", "maxLength": 80 },
+        "barcodeEan": { "type": "string", "maxLength": 64 },
+        "batchNo": { "type": "string", "maxLength": 64 },
+        "hsnCode": { "type": "string", "maxLength": 20 },
+        "gstRate": { "type": "number" },
+        "taxInclusive": { "type": "boolean" },
+        "cat": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "maxLength": 24 },
+        "purchasePrice": { "type": "number" },
+        "price": { "type": "number" },
+        "minPrice": { "type": "number" },
+        "mrp": { "type": "number" },
+        "stock": { "type": "number" },
+        "alert": { "type": "number" },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "expiry": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "image": { "type": "string", "maxLength": 450000 },
+        "labelCodeType": { "type": "string", "enum": ["barcode", "qr"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "cat", "unit", "purchasePrice", "price", "minPrice", "mrp", "stock", "alert", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SaleLine": {
+      "title": "SaleLine",
+      "description": "Completed POS bill line item stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "lineId": { "type": "string", "maxLength": 80 },
+        "billNo": { "type": "string", "maxLength": 40 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 16 },
+        "itemId": { "type": "string", "maxLength": 64 },
+        "itemName": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "qty": { "type": "number" },
+        "priceEach": { "type": "number" },
+        "costEach": { "type": "number" },
+        "hsnCode": { "type": "string", "maxLength": 20 },
+        "gstRate": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "total": { "type": "number" },
+        "cashPaid": { "type": "number" },
+        "upiPaid": { "type": "number" },
+        "discount": { "type": "number" },
+        "loyaltyRedeemed": { "type": "number" },
+        "loyaltyDiscount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "creditNoteUsed": { "type": "string", "maxLength": 64 },
+        "soldBy": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "maxLength": 200 },
+        "voidedBy": { "type": "string", "maxLength": 120 },
+        "voidedAt": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lineId", "billNo", "storeId", "date", "itemId", "itemName", "qty", "priceEach", "total", "cashPaid", "upiPaid", "soldBy", "createdByUid", "createdAt"]
+    },
+    "ParkedBill": {
+      "title": "ParkedBill",
+      "description": "Shared held POS cart synced across active store counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "time": { "type": "string", "maxLength": 32 },
+        "items": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "customerName", "time", "items", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ReturnNote": {
+      "title": "ReturnNote",
+      "description": "Customer return and store credit / refund note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "creditNoteNo": { "type": "string", "maxLength": 40 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "time": { "type": "string", "maxLength": 16 },
+        "billNo": { "type": "string", "maxLength": 40 },
+        "itemId": { "type": "string", "maxLength": 64 },
+        "itemName": { "type": "string", "maxLength": 200 },
+        "qty": { "type": "number" },
+        "refundAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 200 },
+        "condition": { "type": "string", "enum": ["Resalable", "Damaged"] },
+        "refundMode": { "type": "string", "enum": ["Cash Drawer", "UPI", "Store Credit"] },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "processedBy": { "type": "string", "maxLength": 120 },
+        "creditRedeemed": { "type": "boolean" },
+        "redeemedBillNo": { "type": "string", "maxLength": 40 },
+        "loyaltyClawedBack": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creditNoteNo", "storeId", "date", "itemId", "itemName", "qty", "refundAmount", "condition", "refundMode", "processedBy", "creditRedeemed", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PromoCoupon": {
+      "title": "PromoCoupon",
+      "description": "Store promotional discount coupon usable in POS checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "code": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["percent", "flat"] },
+        "value": { "type": "number" },
+        "minBill": { "type": "number" },
+        "expiry": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "usedCount": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "code", "title", "type", "value", "minBill", "active", "usedCount", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "BridalBooking": {
+      "title": "BridalBooking",
+      "description": "Bridal jewellery order or rental booking with advance & deposit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "bookingType": { "type": "string", "enum": ["Order", "Rental"] },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "pickupDate": { "type": "string", "maxLength": 20 },
+        "returnDate": { "type": "string", "maxLength": 20 },
+        "trialDate": { "type": "string", "maxLength": 20 },
+        "measurements": { "type": "string", "maxLength": 400 },
+        "items": { "type": "string", "maxLength": 500 },
+        "linkedSkuIds": { "type": "array" },
+        "status": { "type": "string", "maxLength": 40 },
+        "total": { "type": "number" },
+        "advance": { "type": "number" },
+        "securityDeposit": { "type": "number" },
+        "depositReturned": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "phone", "bookingType", "items", "status", "total", "advance", "securityDeposit", "depositReturned", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Customer profile and loyalty points balance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "dob": { "type": "string", "maxLength": 20 },
+        "anniversary": { "type": "string", "maxLength": 20 },
+        "preference": { "type": "string", "maxLength": 80 },
+        "segment": { "type": "string", "maxLength": 40 },
+        "visits": { "type": "number" },
+        "spent": { "type": "number" },
+        "points": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "phone", "visits", "spent", "points", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Wholesale supplier contact & payment terms.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 140 },
+        "contact": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "city": { "type": "string", "maxLength": 80 },
+        "terms": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "terms", "createdByUid", "createdAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase invoice / goods received entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "supplier": { "type": "string", "maxLength": 140 },
+        "invoice": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "paid": { "type": "number" },
+        "paymentMode": { "type": "string", "maxLength": 32 },
+        "items": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "supplier", "date", "status", "amount", "paid", "createdByUid", "createdAt"]
+    },
+    "StockAudit": {
+      "title": "StockAudit",
+      "description": "Physical shelf stock verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "productId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "system": { "type": "number" },
+        "actual": { "type": "number" },
+        "date": { "type": "string", "maxLength": 40 },
+        "auditedBy": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "productId", "name", "system", "actual", "date", "createdByUid", "createdAt"]
+    },
+    "DayEndReport": {
+      "title": "DayEndReport",
+      "description": "Daily cash denomination tally and UPI closing snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "closedBy": { "type": "string", "maxLength": 120 },
+        "openingCash": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "closingCash": { "type": "number" },
+        "cashDiff": { "type": "number" },
+        "openingUpi": { "type": "number" },
+        "expectedUpi": { "type": "number" },
+        "closingUpi": { "type": "number" },
+        "upiDiff": { "type": "number" },
+        "openingVault": { "type": "number" },
+        "closingVault": { "type": "number" },
+        "sales": { "type": "number" },
+        "cashSales": { "type": "number" },
+        "upiSales": { "type": "number" },
+        "bills": { "type": "number" },
+        "returns": { "type": "number" },
+        "expenses": { "type": "number" },
+        "counts": { "type": "object" },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "date", "closedBy", "openingCash", "expectedCash", "closingCash", "cashDiff", "openingUpi", "expectedUpi", "closingUpi", "upiDiff", "openingVault", "closingVault", "sales", "cashSales", "upiSales", "bills", "returns", "expenses", "counts", "closedAt", "createdByUid", "createdAt"]
+    },
+    "TagQueueEntry": {
+      "title": "TagQueueEntry",
+      "description": "Queued barcode or QR label print item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "brand": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 200 },
+        "shadeVariant": { "type": "string", "maxLength": 120 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "mrp": { "type": "number" },
+        "copies": { "type": "number" },
+        "codeType": { "type": "string", "enum": ["barcode", "qr"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "price", "copies", "codeType", "createdByUid", "updatedAt"]
+    },
+    "FinanceTx": {
+      "title": "FinanceTx",
+      "description": "Owner-only financial ledger movement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 48 },
+        "from": { "type": "string", "maxLength": 24 },
+        "to": { "type": "string", "maxLength": 24 },
+        "amount": { "type": "number" },
+        "party": { "type": "string", "maxLength": 140 },
+        "personId": { "type": "string", "maxLength": 64 },
+        "reference": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "date", "category", "from", "to", "amount", "createdBy", "createdByUid", "createdAt"]
+    },
+    "FinanceOpeningConfig": {
+      "title": "FinanceOpeningConfig",
+      "description": "Owner-only opening cash, bank, UPI, and vault balances.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "drawer": { "type": "number" },
+        "bank": { "type": "number" },
+        "upi": { "type": "number" },
+        "vault": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "date", "drawer", "bank", "upi", "vault", "updatedByUid", "updatedAt"]
+    },
+    "OwnerProfileConfig": {
+      "title": "OwnerProfileConfig",
+      "description": "Owner-only business owner profile details.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "pan": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "updatedByUid", "updatedAt"]
+    },
+    "PersonRecord": {
+      "title": "PersonRecord",
+      "description": "Owner-only partners & staff capital directory entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "ownershipShare": { "type": "number" },
+        "isPartner": { "type": "boolean" },
+        "isStaff": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "isPartner", "isStaff", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FundingEntry": {
+      "title": "FundingEntry",
+      "description": "Owner-only partner capital & debt ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "type": { "type": "string", "maxLength": 48 },
+        "personId": { "type": "string", "maxLength": 64 },
+        "personName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "reference": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "date", "type", "personName", "amount", "createdBy", "createdByUid", "createdAt"]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "Owner-only store operation audit event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "who": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 400 },
+        "time": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "who", "action", "details", "time", "createdByUid", "createdAt"]
+    },
+    "StoreMetaOwner": {
+      "title": "StoreMetaOwner",
+      "description": "Immutable first-run store owner claim record storing only UID and storeId (zero PII).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "storeId", "claimedAt"]
+    },
+    "StoreDirectoryAccess": {
+      "title": "StoreDirectoryAccess",
+      "description": "Active store member email list shared with active store staff for accessEmails tagging.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "enum": ["ladli_agra"] },
+        "emails": { "type": "array" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "emails", "updatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/storeMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/StoreMetaOwner" },
+      "description": "Immutable first-run store owner claim lock."
+    },
+    "/storeDirectory/{dirId}": {
+      "schema": { "$ref": "#/entities/StoreDirectoryAccess" },
+      "description": "Active store member directory list readable only by active store users."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Persistent store settings, GSTIN, invoice footer, and loyalty configuration."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user account roles and store access."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Email-keyed staff invites created by the store owner."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Product catalog and live inventory stock."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SaleLine" },
+      "description": "POS sale line items."
+    },
+    "/parkedBills/{billId}": {
+      "schema": { "$ref": "#/entities/ParkedBill" },
+      "description": "Shared held POS bills across store counters."
+    },
+    "/returns/{returnId}": {
+      "schema": { "$ref": "#/entities/ReturnNote" },
+      "description": "Customer returns and store credit notes."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/PromoCoupon" },
+      "description": "Promotional offers and POS coupon codes."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/BridalBooking" },
+      "description": "Bridal Studio bookings and jewellery rentals."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Customer profiles and loyalty points."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Wholesale supplier directory."
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Supplier purchase invoices and GRN records."
+    },
+    "/stockAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/StockAudit" },
+      "description": "Physical shelf stock verification records."
+    },
+    "/dayEndReports/{reportId}": {
+      "schema": { "$ref": "#/entities/DayEndReport" },
+      "description": "Daily register closing cash & UPI snapshots."
+    },
+    "/tagQueue/{tagId}": {
+      "schema": { "$ref": "#/entities/TagQueueEntry" },
+      "description": "Bulk barcode/QR label print queue."
+    },
+    "/financeTx/{txId}": {
+      "schema": { "$ref": "#/entities/FinanceTx" },
+      "description": "Owner-only finance ledger transactions."
+    },
+    "/financeConfig/opening": {
+      "schema": { "$ref": "#/entities/FinanceOpeningConfig" },
+      "description": "Owner-only opening cash/bank/UPI/vault configuration."
+    },
+    "/financeConfig/owner": {
+      "schema": { "$ref": "#/entities/OwnerProfileConfig" },
+      "description": "Owner-only business owner profile details."
+    },
+    "/peopleRegistry/{personId}": {
+      "schema": { "$ref": "#/entities/PersonRecord" },
+      "description": "Owner-only partners and staff directory."
+    },
+    "/fundingLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/FundingEntry" },
+      "description": "Owner-only partner capital & loan ledger."
+    },
+    "/activityLog/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogEntry" },
+      "description": "Owner-only audit activity trail."
+    }
+  }
+}

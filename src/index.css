@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-muted: #f9fafb;
+  --ink: #181c26;
+  --ink-muted: #646b7a;
+  --accent: #8f2858;
+  --accent-dark: #701d44;
+  --accent-soft: #f9edf2;
+  --gold: #9a6e28;
+  --border: #e3e6ee;
+  --ok: #15803d;
+  --bad: #dc2626;
+  --warn: #b45309;
+}
+
+.dark {
+  --bg: #101319;
+  --surface: #181c24;
+  --surface-muted: #1f242e;
+  --ink: #f1f3f8;
+  --ink-muted: #9aa2b2;
+  --accent: #df6b9e;
+  --accent-dark: #c95287;
+  --accent-soft: #2e1d26;
+  --gold: #d9ae62;
+  --border: #2a303d;
+  --ok: #34d399;
+  --bad: #f87171;
+  --warn: #fbbf24;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  input,
+  select,
+  textarea {
+    background-color: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--border);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-data {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
