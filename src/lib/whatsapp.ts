@@ -73,6 +73,34 @@ export function formatPosReceiptMessage(params: {
   );
 }
 
+const WA_API_BASE_KEY = 'ladli_wa_api_base';
+
+export function getWaApiBase(): string {
+  try {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(WA_API_BASE_KEY) || '' : '';
+    const raw = (saved || (import.meta.env.VITE_WA_API_BASE as string) || '').trim();
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setWaApiBase(url: string): string {
+  const clean = String(url || '').trim().replace(/\/+$/, '');
+  try {
+    if (typeof window !== 'undefined') {
+      if (clean) {
+        window.localStorage.setItem(WA_API_BASE_KEY, clean);
+      } else {
+        window.localStorage.removeItem(WA_API_BASE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
 async function getBearerHeader(): Promise<Record<string, string>> {
   const current = auth.currentUser;
   if (!current) {
@@ -85,15 +113,25 @@ async function getBearerHeader(): Promise<Record<string, string>> {
   };
 }
 
-async function waFetch<T>(url: string, init?: RequestInit): Promise<T> {
+async function waFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const base = getWaApiBase();
+  const target = `${base}${path}`;
   const headers = await getBearerHeader();
-  const res = await fetch(url, {
+  const res = await fetch(target, {
     ...init,
     headers: {
       ...headers,
       ...(init?.headers || {}),
     },
   });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    if (!res.ok || res.status === 200) {
+      throw new Error(
+        'WhatsApp Web bridge is not active on this static host. Use wa.me links or connect a Store PC bridge URL below.'
+      );
+    }
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `WhatsApp request failed (${res.status})`);

@@ -20,9 +20,11 @@ import {
   connectWaSession,
   disconnectWaSession,
   fetchWaStatus,
+  getWaApiBase,
   logoutWaSession,
   sendWaBulkMessages,
   sendWaDirectMessage,
+  setWaApiBase,
   type WaStatusPayload,
 } from '../lib/whatsapp';
 
@@ -73,6 +75,8 @@ export function WhatsappView({ user, storeConfig, onToast }: WhatsappViewProps) 
   });
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
+  const [bridgeNote, setBridgeNote] = useState('');
+  const [bridgeInput, setBridgeInput] = useState(() => getWaApiBase());
 
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [mode, setMode] = useState<'single' | 'bulk'>('single');
@@ -93,9 +97,12 @@ export function WhatsappView({ user, storeConfig, onToast }: WhatsappViewProps) 
     try {
       const next = await fetchWaStatus();
       setWaState(next);
+      setBridgeNote('');
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch WhatsApp status';
+      setBridgeNote(msg);
       if (!silent) {
-        onToast(err instanceof Error ? err.message : 'Could not fetch WhatsApp status');
+        onToast(msg);
       }
     } finally {
       setLoadingStatus(false);
@@ -439,6 +446,39 @@ export function WhatsappView({ user, storeConfig, onToast }: WhatsappViewProps) 
               </div>
             </div>
           )}
+
+          {bridgeNote && (
+            <div className="mt-3 rounded-lg border border-sky-300/60 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-900 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200">
+              {bridgeNote}
+            </div>
+          )}
+
+          <div className="mt-4 border-t border-[var(--border)] pt-3">
+            <label className="mb-1 block text-[11px] font-semibold text-[var(--ink-muted)]">
+              Optional Store PC WhatsApp Bridge URL (for free static hosting)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={bridgeInput}
+                onChange={(e) => setBridgeInput(e.target.value)}
+                placeholder="Blank = same server, or e.g. http://localhost:3000"
+                className="font-data min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-[11px]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = setWaApiBase(bridgeInput);
+                  setBridgeInput(saved);
+                  onToast(saved ? `Bridge set to ${saved}` : 'Using same-server WhatsApp API');
+                  void refreshStatus(false);
+                }}
+                className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold hover:border-[var(--accent)]"
+              >
+                Save
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Direct Message & Broadcast Composer */}

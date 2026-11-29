@@ -4227,7 +4227,7 @@ export function SettingsView({
           Live Store &amp; Custom Domain Checklist
         </h2>
         <p className="mb-3 text-xs text-[var(--ink-muted)]">
-          Orbit ERP runs on your Cloud Run service and Firestore database. To open the shared link or your custom domain (e.g., erp.ladlibeauty.com) outside this editor without a 404 Page Not Found error, deploy/publish the app first and complete these steps:
+          Orbit ERP runs on Firebase Auth &amp; Firestore (₹0 Spark free tier). Avoid paying Cloud Run billing holds by deploying the web app for free on Firebase Hosting, Cloudflare Pages, or Vercel, and connecting your custom domain (e.g., erp.ladlibeauty.com):
         </p>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">
           <div className="min-w-0">
@@ -4259,16 +4259,16 @@ export function SettingsView({
         </div>
         <ol className="space-y-1.5 text-xs text-[var(--ink-muted)]">
           <li>
-            <b className="text-[var(--ink)]">1. Publish Shared App:</b> Click <b>Deploy / Share</b> in Google AI Studio so the public <span className="font-data">ais-pre-…run.app</span> service builds and serves live counter logins (otherwise opening that link returns <i>Page not found</i>).
+            <b className="text-[var(--ink)]">1. Deploy Free Without Billing Card:</b> Export the project and run <span className="font-data">npm run build &amp;&amp; npx firebase-tools deploy --only hosting</span> (configured via <span className="font-data">firebase.json</span> on your free Spark project), or connect to Cloudflare Pages / Vercel for ₹0.
           </li>
           <li>
-            <b className="text-[var(--ink)]">2. Map Custom Domain DNS:</b> In Google Cloud Console → <b>Cloud Run → Manage Custom Domains</b>, bind your domain to the deployed Cloud Run service and add the CNAME / A records at your registrar.
+            <b className="text-[var(--ink)]">2. Connect Your Custom Domain:</b> Add your domain inside <b>Firebase Console → Hosting → Add custom domain</b> (free SSL) and point your registrar DNS records.
           </li>
           <li>
-            <b className="text-[var(--ink)]">3. Authorize Firebase Sign-In:</b> In Firebase Console → <b>Authentication → Settings → Authorized domains</b>, add your live domain so Owner &amp; Staff logins work seamlessly.
+            <b className="text-[var(--ink)]">3. Authorize Firebase Sign-In:</b> In <b>Firebase Console → Authentication → Settings → Authorized domains</b>, ensure your live domain is listed so Owner &amp; Staff logins work everywhere.
           </li>
           <li>
-            <b className="text-[var(--ink)]">4. Store Counter Setup:</b> Keep <b>Email/Password</b> enabled in Firebase Auth, create counter logins in <b>Staff Management</b>, and pair the store phone in <b>WhatsApp Web</b>.
+            <b className="text-[var(--ink)]">4. WhatsApp Web (Optional ₹0 Bridge):</b> <span className="font-data">wa.me</span> links work out of the box on free static hosting. For 1-click background WhatsApp bills, run <span className="font-data">npm start</span> on your shop PC and paste its local/Cloudflare Tunnel URL in the <b>WhatsApp Web</b> tab.
           </li>
         </ol>
       </div>
