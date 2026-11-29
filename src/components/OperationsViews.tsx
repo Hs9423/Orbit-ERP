@@ -4224,17 +4224,15 @@ export function SettingsView({
 
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">
-          Live Store &amp; Custom Domain Checklist
+          Live Store &amp; Cloudflare Infrastructure
         </h2>
         <p className="mb-3 text-xs text-[var(--ink-muted)]">
-          Orbit ERP runs on Firebase Auth &amp; Firestore (₹0 Spark free tier). Avoid paying Cloud Run billing holds by deploying the web app for free on Firebase Hosting, Cloudflare Pages, or Vercel, and connecting your custom domain (e.g., erp.ladlibeauty.com):
+          Orbit ERP runs 100% on Cloudflare Pages, Cloudflare Workers (<span className="font-data">ladli-beauty-api</span>), and Cloudflare D1 (<span className="font-data">ladli-beauty-db</span>).
         </p>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">
           <div className="min-w-0">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-              {typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-')
-                ? 'Private Builder Preview URL'
-                : 'Current Live Endpoint'}
+              Current Live Endpoint
             </span>
             <div className="truncate font-data font-semibold text-[var(--ink)]">
               {typeof window !== 'undefined' ? window.location.origin : ''}
@@ -4259,16 +4257,13 @@ export function SettingsView({
         </div>
         <ol className="space-y-1.5 text-xs text-[var(--ink-muted)]">
           <li>
-            <b className="text-[var(--ink)]">1. Deploy Free Without Billing Card:</b> Export the project and run <span className="font-data">npm run build &amp;&amp; npx firebase-tools deploy --only hosting</span> (configured via <span className="font-data">firebase.json</span> on your free Spark project), or connect to Cloudflare Pages / Vercel for ₹0.
+            <b className="text-[var(--ink)]">1. Cloudflare Pages Auto-Deploy:</b> Every push to <span className="font-data">main</span> builds <span className="font-data">dist/</span> and deploys automatically to <span className="font-data">myorbit.fun</span> and <span className="font-data">ladli-beauty.pages.dev</span>.
           </li>
           <li>
-            <b className="text-[var(--ink)]">2. Connect Your Custom Domain:</b> Add your domain inside <b>Firebase Console → Hosting → Add custom domain</b> (free SSL) and point your registrar DNS records.
+            <b className="text-[var(--ink)]">2. Cloudflare Worker + D1:</b> Authentication and all store records are served from <span className="font-data">ladli-beauty-api</span> backed by <span className="font-data">ladli-beauty-db</span>.
           </li>
           <li>
-            <b className="text-[var(--ink)]">3. Authorize Firebase Sign-In:</b> In <b>Firebase Console → Authentication → Settings → Authorized domains</b>, ensure your live domain is listed so Owner &amp; Staff logins work everywhere.
-          </li>
-          <li>
-            <b className="text-[var(--ink)]">4. WhatsApp Web (Optional ₹0 Bridge):</b> <span className="font-data">wa.me</span> links work out of the box on free static hosting. For 1-click background WhatsApp bills, run <span className="font-data">npm start</span> on your shop PC and paste its local/Cloudflare Tunnel URL in the <b>WhatsApp Web</b> tab.
+            <b className="text-[var(--ink)]">3. WhatsApp Web (Optional Bridge):</b> <span className="font-data">wa.me</span> links work out of the box on Cloudflare Pages. For 1-click background WhatsApp bills, run <span className="font-data">npm start</span> on your shop PC and paste its Cloudflare Tunnel URL in the <b>WhatsApp Web</b> tab.
           </li>
         </ol>
       </div>

@@ -14,7 +14,6 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
@@ -26,7 +25,6 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
-    "firebase": "^13.4.0",
     "html5-qrcode": "^2.3.8",
     "jose": "^6.2.18",
     "jsbarcode": "^3.12.3",

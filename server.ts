@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import pino from 'pino';
 import QRCode from 'qrcode';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -34,19 +34,8 @@ interface AuthedRequest extends Request {
   };
 }
 
-function loadFirebaseProjectId(): string {
-  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(cfgPath, 'utf8');
-  const parsed = JSON.parse(raw) as { projectId?: string };
-  if (!parsed.projectId) {
-    throw new Error('Missing projectId in firebase-applet-config.json');
-  }
-  return parsed.projectId;
-}
-
-const PROJECT_ID = loadFirebaseProjectId();
-const FIREBASE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com')
+const CF_JWT_SECRET = new TextEncoder().encode(
+  process.env.JWT_SECRET || 'orbit-erp-ladli-beauty-cf-secret-2026'
 );
 
 const WA_AUTH_DIR = path.resolve(process.cwd(), '.wa-auth');
@@ -328,7 +317,7 @@ class WhatsAppManager {
 
 const waManager = new WhatsAppManager();
 
-async function verifyFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+async function verifyCloudflareAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   try {
     const authHeader = req.headers.authorization || '';
     if (!authHeader.startsWith('Bearer ')) {
@@ -341,13 +330,11 @@ async function verifyFirebaseAuth(req: AuthedRequest, res: Response, next: NextF
       return;
     }
 
-    const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
-      issuer: `https://securetoken.google.com/${PROJECT_ID}`,
-      audience: PROJECT_ID,
+    const { payload } = await jwtVerify(token, CF_JWT_SECRET, {
+      algorithms: ['HS256'],
     });
 
-    const fbClaim = payload.firebase as { sign_in_provider?: string } | undefined;
-    if (!payload.sub || fbClaim?.sign_in_provider === 'anonymous') {
+    if (!payload.sub) {
       res.status(401).json({ error: 'Authenticated store account required' });
       return;
     }
@@ -391,11 +378,11 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/whatsapp/status', verifyFirebaseAuth, (_req, res) => {
+  app.get('/api/whatsapp/status', verifyCloudflareAuth, (_req, res) => {
     res.json(waManager.getState());
   });
 
-  app.post('/api/whatsapp/connect', verifyFirebaseAuth, async (_req, res) => {
+  app.post('/api/whatsapp/connect', verifyCloudflareAuth, async (_req, res) => {
     try {
       await waManager.connect();
       res.json(waManager.getState());
@@ -406,17 +393,17 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/disconnect', verifyFirebaseAuth, async (_req, res) => {
+  app.post('/api/whatsapp/disconnect', verifyCloudflareAuth, async (_req, res) => {
     await waManager.disconnect();
     res.json(waManager.getState());
   });
 
-  app.post('/api/whatsapp/logout', verifyFirebaseAuth, async (_req, res) => {
+  app.post('/api/whatsapp/logout', verifyCloudflareAuth, async (_req, res) => {
     await waManager.logout();
     res.json(waManager.getState());
   });
 
-  app.post('/api/whatsapp/send', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/whatsapp/send', verifyCloudflareAuth, async (req: AuthedRequest, res) => {
     try {
       const body = (req.body || {}) as {
         phone?: unknown;
@@ -441,7 +428,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/whatsapp/send-bulk', verifyFirebaseAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/whatsapp/send-bulk', verifyCloudflareAuth, async (req: AuthedRequest, res) => {
     try {
       const body = (req.body || {}) as {
         recipients?: Array<{ phone?: unknown; name?: unknown; message?: unknown }>;
