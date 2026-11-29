@@ -910,7 +910,7 @@ export function OverviewView({
                     Money Position
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Owner-only view · live from Firestore opening balances, refunds and purchase dues
+                    Owner-only view · live from Cloudflare D1 opening balances, refunds and purchase dues
                   </Typography>
                 </Box>
               </Stack>

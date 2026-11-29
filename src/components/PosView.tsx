@@ -179,7 +179,7 @@ export function PosView({
   const [quickCustPhone, setQuickCustPhone] = useState('');
   const [quickSubmitting, setQuickSubmitting] = useState(false);
 
-  // Real-time Firestore subscriptions & WhatsApp connection check
+  // Real-time Cloudflare D1 subscriptions & WhatsApp connection check
   useEffect(() => {
     fetchWaStatus()
       .then((s) => setWaConnected(s.status === 'connected'))
@@ -624,7 +624,7 @@ export function PosView({
       const saved = await completeSaleTransaction(user, salePayload);
       await stopCamera();
       playBeep(1320, 0.18);
-      onToast(`Bill ${saved.billNo} saved to Firestore`);
+      onToast(`Bill ${saved.billNo} saved to Cloudflare D1`);
 
       const waMessageText = formatPosReceiptMessage({
         store: cfg,

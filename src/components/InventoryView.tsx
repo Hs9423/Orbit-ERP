@@ -722,7 +722,7 @@ export function InventoryView({
               setSeeding(true);
               try {
                 await seedSampleStoreData(user);
-                onToast('Sample store catalog, coupons & suppliers loaded into Firestore!');
+                onToast('Sample store catalog, coupons & suppliers loaded into Cloudflare D1!');
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Seed failed');
               } finally {
@@ -1623,7 +1623,7 @@ export function InventoryView({
                 className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 font-bold text-white disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                {csvImporting ? 'Importing…' : `Import ${csvParsed.length} Product(s) to Firestore`}
+                {csvImporting ? 'Importing…' : `Import ${csvParsed.length} Product(s) to Cloudflare D1`}
               </button>
             </div>
           </div>

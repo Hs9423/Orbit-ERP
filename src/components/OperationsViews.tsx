@@ -716,7 +716,7 @@ export function BookingsView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToast
       setSecurityDeposit('0');
       setReturnDate('');
       setNotes('');
-      onToast('Bridal booking saved to Firestore');
+      onToast('Bridal booking saved to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save booking');
     } finally {
@@ -1374,7 +1374,7 @@ export function CustomersView({
       setPhone('');
       setDob('');
       setAnn('');
-      onToast('Customer profile saved to Firestore');
+      onToast('Customer profile saved to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save customer');
     } finally {
@@ -1726,7 +1726,7 @@ export function SuppliersView({ user, onToast }: OpsProps) {
       setPhone('');
       setCity('');
       setNotes('');
-      onToast('Supplier added to Firestore');
+      onToast('Supplier added to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not add supplier');
     } finally {
@@ -1979,7 +1979,7 @@ export function PurchasesView({ user, onToast }: OpsProps) {
       onToast(
         grnItems.length && (status === 'Received' || status === 'Partially received')
           ? `GRN saved & ${grnItems.length} SKU(s) restocked`
-          : 'Purchase entry saved to Firestore'
+          : 'Purchase entry saved to Cloudflare D1'
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save purchase');
@@ -2940,8 +2940,8 @@ export function ReportsView({ user, onNavigate, onToast }: OpsProps) {
         data.peopleRegistry = peopleRegistry;
         data.fundingLedger = fundingLedger;
       }
-      downloadJson(`ladli-beauty-firestore-backup-${localISODate()}.json`, data);
-      onToast('Full Cloud Firestore backup downloaded');
+      downloadJson(`ladli-beauty-cloudflare-d1-backup-${localISODate()}.json`, data);
+      onToast('Full Cloudflare D1 backup downloaded');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Export failed');
     } finally {
@@ -2956,7 +2956,7 @@ export function ReportsView({ user, onNavigate, onToast }: OpsProps) {
           Reports & Exports
         </h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          Review Day-End closing slips, operational stats, CSV valuation exports, and Cloud Firestore backups.
+          Review Day-End closing slips, operational stats, CSV valuation exports, and Cloudflare D1 backups.
         </p>
       </div>
 
@@ -3041,7 +3041,7 @@ export function ReportsView({ user, onNavigate, onToast }: OpsProps) {
       </div>
 
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">Export Cloud Firestore Backup &amp; Valuation</h2>
+        <h2 className="mb-1 text-sm font-bold text-[var(--ink)]">Export Cloudflare D1 Backup &amp; Valuation</h2>
         <p className="mb-3 text-xs text-[var(--ink-muted)]">
           Download a complete JSON snapshot or export stock valuation with HSN/GST details as CSV.
         </p>
@@ -3198,7 +3198,7 @@ export function StaffMgmtView({ user, storeConfig = DEFAULT_STORE_CONFIG, onToas
         ...invites.filter((i) => i.active).map((i) => i.email),
       ];
       const count = await syncAccessEmailsAcrossStoreDb(activeEmails, user.email);
-      onToast(`Synced store access across ${count} Firestore record(s)`);
+      onToast(`Synced store access across ${count} Cloudflare D1 record(s)`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Access sync failed');
     } finally {
@@ -3862,7 +3862,7 @@ export function DbViewerView({ user, onToast }: OpsProps) {
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
-        Live Cloud Firestore Viewer
+        Live Cloudflare D1 Viewer
       </h1>
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
         <div className="mb-3 flex gap-2">
@@ -4176,7 +4176,7 @@ export function SettingsView({
                 setSeeding(true);
                 try {
                   await seedSampleStoreData(user);
-                  onToast('Sample Ladli Beauty records added to Firestore');
+                  onToast('Sample Ladli Beauty records added to Cloudflare D1');
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : 'Seeding failed');
                 } finally {
@@ -4206,7 +4206,7 @@ export function SettingsView({
           </div>
           <div className="flex items-center justify-between py-3">
             <div>
-              <b>Export Cloud Firestore Backup</b>
+              <b>Export Cloudflare D1 Backup</b>
               <div className="text-[11px] text-[var(--ink-muted)]">
                 Download all store records, sales, purchases, and ledgers
               </div>

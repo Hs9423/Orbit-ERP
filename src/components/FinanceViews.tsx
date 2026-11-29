@@ -885,7 +885,7 @@ export function PaymentsView({
       setTxNote('');
       setTxPartnerId('');
       setExpenseSubType('');
-      onToast('Financial voucher saved to Firestore');
+      onToast('Financial voucher saved to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save transaction');
     } finally {
@@ -2140,7 +2140,7 @@ export function PaymentsView({
                 Monthly Operating Expense Caps
               </h2>
               <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                Set spending limits for each expense head. Saved securely to Firestore for Owner oversight.
+                Set spending limits for each expense head. Saved securely to Cloudflare D1 for Owner oversight.
               </p>
               <div className="space-y-2.5">
                 <div>
@@ -2197,7 +2197,7 @@ export function PaymentsView({
                   try {
                     await saveFinanceBudgetsDb(user, budgetDraft);
                     setBudgets(budgetDraft);
-                    onToast('Expense budgets saved to Firestore');
+                    onToast('Expense budgets saved to Cloudflare D1');
                   } catch (err) {
                     onToast(err instanceof Error ? err.message : 'Could not save budgets');
                   } finally {
@@ -2324,7 +2324,7 @@ export function PaymentsView({
                 try {
                   await saveOpeningConfigDb(openDraft);
                   setOpening(openDraft);
-                  onToast('Opening balances saved to Firestore');
+                  onToast('Opening balances saved to Cloudflare D1');
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : 'Could not save opening balances');
                 } finally {
@@ -2556,7 +2556,7 @@ export function PaymentsView({
                                   try {
                                     await deleteFinanceTxDb(user, x.id);
                                     setConfirmDelTxId(null);
-                                    onToast('Voucher deleted from Firestore');
+                                    onToast('Voucher deleted from Cloudflare D1');
                                   } catch (err) {
                                     onToast(err instanceof Error ? err.message : 'Delete failed');
                                   }
@@ -2740,7 +2740,7 @@ export function CapitalView({ user, onNavigate, onToast }: FinanceBaseProps) {
         notes: pNotes.trim(),
         active: true,
       });
-      onToast(editPersonId ? 'Person updated' : 'Person added to Firestore');
+      onToast(editPersonId ? 'Person updated' : 'Person added to Cloudflare D1');
       resetPersonForm();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save person');
@@ -2792,7 +2792,7 @@ export function CapitalView({ user, onNavigate, onToast }: FinanceBaseProps) {
       setFRef('');
       setFNote('');
       setFOtherParty('');
-      onToast('Capital & Finance entry saved to Firestore');
+      onToast('Capital & Finance entry saved to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save entry');
     } finally {
@@ -2914,7 +2914,7 @@ export function CapitalView({ user, onNavigate, onToast }: FinanceBaseProps) {
               setSaving(true);
               try {
                 await saveOwnerProfileDb(owner);
-                onToast('Owner details saved to Firestore');
+                onToast('Owner details saved to Cloudflare D1');
               } catch (err) {
                 onToast(err instanceof Error ? err.message : 'Could not save owner details');
               } finally {
@@ -3293,7 +3293,7 @@ export function VaultView({ user, onNavigate, onToast }: FinanceBaseProps) {
       });
       setAmount('');
       setNote('');
-      onToast('Vault transfer saved to Firestore');
+      onToast('Vault transfer saved to Cloudflare D1');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save vault transfer');
     } finally {
@@ -3533,8 +3533,8 @@ export function DayEndView({ user, onToast }: Omit<FinanceBaseProps, 'onNavigate
       setEditingClose(false);
       onToast(
         editingClose
-          ? 'Day End amended & saved to Firestore'
-          : 'Day End Completed & saved to Firestore'
+          ? 'Day End amended & saved to Cloudflare D1'
+          : 'Day End Completed & saved to Cloudflare D1'
       );
       printDayEndSummary(saved);
     } catch (err) {
@@ -3551,7 +3551,7 @@ export function DayEndView({ user, onToast }: Omit<FinanceBaseProps, 'onNavigate
           Day End Closing & Register
         </h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          Count drawer notes, verify UPI receipts, and lock today&apos;s closing snapshot in Cloud Firestore.
+          Count drawer notes, verify UPI receipts, and lock today&apos;s closing snapshot in Cloudflare D1.
         </p>
       </div>
 
