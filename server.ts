@@ -485,14 +485,17 @@ async function startServer() {
   });
 
   const distDir = path.resolve(process.cwd(), 'dist');
-  const serveBuiltDist =
-    process.env.NODE_ENV === 'production' ||
-    (Boolean(process.env.K_SERVICE) && fs.existsSync(path.join(distDir, 'index.html')));
+  const hasDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const serveBuiltDist = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 
-  if (serveBuiltDist) {
+  if (serveBuiltDist && hasDist) {
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else if (serveBuiltDist) {
+    app.get('/', (_req, res) => {
+      res.json({ ok: true, service: 'Orbit ERP Baileys WhatsApp Bridge' });
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
