@@ -1,45 +1,12 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import {
-  doc,
-  getDocFromServer,
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-  type Firestore,
-} from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { cfAuth, cfRequest } from './cfClient';
 
-const app = initializeApp(firebaseConfig);
-
-function createPrimaryFirestore(): Firestore {
-  try {
-    return initializeFirestore(
-      app,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createPrimaryFirestore();
-export const auth = getAuth(app);
+export const db = { kind: 'cloudflare-d1', database: 'ladli-beauty-db' } as const;
+export const auth = cfAuth;
 
 export function getProvisioningAuthAndDb() {
-  const appName = 'ownerProvisioner';
-  const secApp = getApps().some((a) => a.name === appName)
-    ? getApp(appName)
-    : initializeApp(firebaseConfig, appName);
   return {
-    secAuth: getAuth(secApp),
-    secDb: getFirestore(secApp, firebaseConfig.firestoreDatabaseId),
+    secAuth: cfAuth,
+    secDb: db,
   };
 }
 
@@ -92,10 +59,10 @@ export interface FirestoreErrorInfo {
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
-    providerInfo?: {
+    providerInfo?: Array<{
       providerId?: string | null;
       email?: string | null;
-    }[];
+    }>;
   };
 }
 
@@ -121,16 +88,14 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Cloudflare D1 Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await cfRequest('/api/health', { skipAuth: true });
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    console.error('Cloudflare Worker health check failed:', error);
   }
 }

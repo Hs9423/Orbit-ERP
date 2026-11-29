@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { cfSignOut, onCfAuthStateChanged } from './lib/cfClient';
 import {
   Alert,
   AppBar,
@@ -176,7 +176,7 @@ export default function App() {
 
   useEffect(() => {
     testConnection();
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+    const unsub = onCfAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         clearFirestoreSessionCache();
         lastAuthUidRef.current = null;
@@ -275,7 +275,7 @@ export default function App() {
   const handleLogout = async () => {
     try {
       clearFirestoreSessionCache();
-      await signOut(auth);
+      await cfSignOut();
       setDrawerOpen(false);
       setCommandOpen(false);
       setStaffPreview(false);

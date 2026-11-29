@@ -1,9 +1,9 @@
 import {
-  createUserWithEmailAndPassword,
-  signOut,
-  updateProfile,
-  type User as FirebaseUser,
-} from 'firebase/auth';
+  cfCreateUserByOwner,
+  cfDeleteUserByOwner,
+  cfUpdateUserByOwner,
+  type CfAuthUser as FirebaseUser,
+} from './cfClient';
 import {
   collection,
   deleteDoc,
@@ -19,7 +19,7 @@ import {
   where,
   writeBatch,
   type QueryConstraint,
-} from 'firebase/firestore';
+} from './cfFirestore';
 import type {
   ActivityRecord,
   BridalBooking,
@@ -3020,6 +3020,12 @@ export async function updateUserAccessDb(
   if (updates.active !== undefined) patch.active = Boolean(updates.active);
   if (updates.monthlyTarget !== undefined) patch.monthlyTarget = Math.max(0, Number(updates.monthlyTarget) || 0);
   try {
+    await cfUpdateUserByOwner({
+      uid: sanitizeId(uidTarget),
+      role: updates.role,
+      active: updates.active,
+      monthlyTarget: updates.monthlyTarget,
+    });
     await updateDoc(doc(db, 'users', sanitizeId(uidTarget)), patch);
     staffDirCache = null;
   } catch (err) {
@@ -3036,7 +3042,7 @@ export async function removeUserProfileDb(ownerUser: UserSession, uidTarget: str
     throw new Error('You cannot remove your own active owner account.');
   }
   try {
-    await deleteDoc(doc(db, 'users', cleanUid));
+    await cfDeleteUserByOwner(cleanUid);
     staffDirCache = null;
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `users/${cleanUid}`);
@@ -3070,52 +3076,16 @@ export async function createStaffAccountByOwnerDb(
     throw new Error('Password must be at least 6 characters long.');
   }
   const target = Math.max(0, Number(input.monthlyTarget) || 0);
-  const ownerUid = cachedOwnerUid || ownerUser.uid || currentActorUid();
 
-  // 1. Pre-approve in staffInvites so secondary auth user creation satisfies hasValidInvite()
   await inviteStaffDb(resolvedEmail, cleanName, input.role);
-
-  // 2. Provision Auth + /users/{uid} on isolated secondary Firebase app so Owner stays signed in
-  const { secAuth, secDb } = getProvisioningAuthAndDb();
-  let newUid = '';
-  try {
-    const cred = await createUserWithEmailAndPassword(secAuth, resolvedEmail, input.password);
-    newUid = cred.user.uid;
-    await updateProfile(cred.user, { displayName: cleanName });
-    await setDoc(doc(secDb, 'users', newUid), {
-      uid: newUid,
-      name: cleanName,
-      email: resolvedEmail,
-      role: 'Staff' as UserRole,
-      active: true,
-      storeId: STORE_ID,
-      ownerUid,
-      monthlyTarget: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/email-already-in-use') {
-      throw new Error(
-        `Login username "${formatAccountHandle(resolvedEmail)}" already exists in Auth. Approve or manage them in Registered Accounts below.`
-      );
-    }
-    if (code === 'auth/weak-password') {
-      throw new Error('Password is too weak. Use at least 6 characters.');
-    }
-    if (code === 'auth/invalid-email') {
-      throw new Error('Invalid username format. Use letters, numbers, dots, underscores, or hyphens.');
-    }
-    throw err;
-  } finally {
-    await signOut(secAuth).catch(() => undefined);
-  }
-
-  // 3. Apply Owner role / monthly target using primary Owner Firestore connection
-  if (newUid && (input.role !== 'Staff' || target > 0)) {
-    await updateUserAccessDb(newUid, { role: input.role, monthlyTarget: target });
-  }
+  const createdUser = await cfCreateUserByOwner({
+    username: input.username,
+    password: input.password,
+    name: cleanName,
+    role: input.role,
+    monthlyTarget: target,
+  });
+  const newUid = createdUser.uid;
 
   // 4. Add to storeDirectory/access and optionally sync across existing store docs
   const nextEmails = [

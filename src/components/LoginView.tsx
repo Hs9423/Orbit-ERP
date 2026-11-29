@@ -1,11 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signOut,
-  updateProfile,
-} from 'firebase/auth';
+import { cfSignIn, cfSignOut, cfSignUp } from '../lib/cfClient';
 import {
   Alert,
   Avatar,
@@ -108,14 +102,10 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
     }
     setResetLoading(true);
     try {
-      await sendPasswordResetEmail(auth, resolvedEmail);
-      const msg = `Password reset link sent to ${resolvedEmail}. Check your inbox or spam folder.`;
-      setResetMessage(msg);
-      onToast('Password reset email sent');
-    } catch (err) {
-      const msg = mapFirebaseAuthError(err);
-      setLocalError(msg);
-      onToast(msg);
+      setResetMessage(
+        `Password resets are managed by your Store Owner in Staff Management (Cloudflare D1). Contact the owner for ${resolvedEmail}.`
+      );
+      onToast('Ask the Store Owner to reset your password in Staff Management');
     } finally {
       setResetLoading(false);
     }
@@ -150,12 +140,9 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
     setLoading(true);
     try {
       if (mode === 'signin') {
-        await signInWithEmailAndPassword(auth, resolvedEmail, password);
+        await cfSignIn(username.trim(), password);
       } else {
-        const cred = await createUserWithEmailAndPassword(auth, resolvedEmail, password);
-        if (fullName.trim()) {
-          await updateProfile(cred.user, { displayName: fullName.trim() });
-        }
+        await cfSignUp(username.trim(), password, fullName.trim());
         onToast('Account created and signed in');
       }
     } catch (err) {
@@ -208,7 +195,7 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
             variant="outlined"
             color="error"
             startIcon={<LogOut size={16} />}
-            onClick={() => signOut(auth)}
+            onClick={() => cfSignOut()}
             sx={{ py: 1.1 }}
           >
             Sign Out &amp; Switch User
