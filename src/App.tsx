@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { cfSignOut, onCfAuthStateChanged } from './lib/cfClient';
 import {
   Alert,
@@ -519,6 +520,19 @@ export default function App() {
           </Stack>
 
           <Stack spacing={1}>
+            {!Capacitor.isNativePlatform() && (
+              <Button
+                fullWidth
+                size="small"
+                variant="outlined"
+                component="a"
+                href="/orbit-erp.apk"
+                download="orbit-erp.apk"
+                startIcon={<Download size={14} />}
+              >
+                Android App (.apk)
+              </Button>
+            )}
             {user?.role === 'Owner' && staffPreview && (
               <Button
                 fullWidth

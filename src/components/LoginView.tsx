@@ -20,7 +20,9 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { Capacitor } from '@capacitor/core';
 import {
+  Download,
   Eye,
   EyeOff,
   Gem,
@@ -479,6 +481,21 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
             ? 'The very first account created automatically becomes the Store Owner. Invited staff usernames unlock POS and inventory immediately; new uninvited usernames wait for owner approval.'
             : 'Sign in using your store username and password. Need an account? Switch to Create Account above.'}
         </Typography>
+
+        {!Capacitor.isNativePlatform() && (
+          <Button
+            component="a"
+            href="/orbit-erp.apk"
+            download="orbit-erp.apk"
+            variant="outlined"
+            size="small"
+            fullWidth
+            startIcon={<Download size={15} />}
+            sx={{ mt: 2 }}
+          >
+            Download Android App (.apk)
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

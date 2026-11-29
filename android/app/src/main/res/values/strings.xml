@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Orbit ERP</string>
+    <string name="title_activity_main">Orbit ERP</string>
+    <string name="package_name">com.ladlibeauty.orbiterp</string>
+    <string name="custom_url_scheme">com.ladlibeauty.orbiterp</string>
+</resources>
