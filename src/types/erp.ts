@@ -45,6 +45,7 @@ export interface StoreConfig {
   loyaltyPointValue: number;
   goldTierSpend: number;
   vipTierSpend: number;
+  waBridgeUrl?: string;
 }
 
 export interface Product {

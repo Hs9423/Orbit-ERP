@@ -80,6 +80,7 @@ import {
   subscribeStoreConfigDb,
 } from './lib/db';
 import { setPrintStoreConfig } from './lib/print';
+import { setWaApiBase } from './lib/whatsapp';
 import { buildOrbitMuiTheme } from './theme/muiTheme';
 import { LoginView } from './components/LoginView';
 import { OverviewView } from './components/OverviewView';
@@ -223,6 +224,9 @@ export default function App() {
     return subscribeStoreConfigDb((cfg) => {
       setStoreConfig(cfg);
       setPrintStoreConfig(cfg);
+      if (cfg.waBridgeUrl !== undefined) {
+        setWaApiBase(cfg.waBridgeUrl);
+      }
     });
   }, [user?.active]);
 

@@ -13,7 +13,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { CustomerProfile, StoreConfig, TabId, UserSession } from '../types/erp';
-import { subscribeStoreCollection } from '../lib/db';
+import { saveStoreConfigDb, subscribeStoreCollection } from '../lib/db';
 import { STORE_CONFIG } from '../lib/storage';
 import {
   cleanWhatsAppDigits,
@@ -467,10 +467,15 @@ export function WhatsappView({ user, storeConfig, onToast }: WhatsappViewProps) 
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const saved = setWaApiBase(bridgeInput);
                   setBridgeInput(saved);
-                  onToast(saved ? `Bridge set to ${saved}` : 'Using same-server WhatsApp API');
+                  try {
+                    await saveStoreConfigDb(user, { ...cfg, waBridgeUrl: saved });
+                    onToast(saved ? `Baileys Bridge saved to Cloudflare D1: ${saved}` : 'Cleared Baileys Bridge URL');
+                  } catch {
+                    onToast(saved ? `Bridge set to ${saved}` : 'Using same-server WhatsApp API');
+                  }
                   void refreshStatus(false);
                 }}
                 className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold hover:border-[var(--accent)]"
