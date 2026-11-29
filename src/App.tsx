@@ -1,6 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
+  Alert,
+  AppBar,
+  Avatar,
+  BottomNavigation,
+  BottomNavigationAction,
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogContent,
+  Divider,
+  Drawer,
+  IconButton,
+  InputAdornment,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
+  Paper,
+  Snackbar,
+  Stack,
+  TextField,
+  ThemeProvider,
+  Toolbar,
+  Tooltip,
+  Typography,
+  alpha,
+} from '@mui/material';
+import {
   Menu,
   Search,
   Sun,
@@ -31,6 +61,9 @@ import {
   Eye,
   X,
   MessageCircle,
+  Sparkles,
+  ArrowRight,
+  Command,
 } from 'lucide-react';
 import type {
   Product,
@@ -47,6 +80,7 @@ import {
   subscribeStoreConfigDb,
 } from './lib/db';
 import { setPrintStoreConfig } from './lib/print';
+import { buildOrbitMuiTheme } from './theme/muiTheme';
 import { LoginView } from './components/LoginView';
 import { OverviewView } from './components/OverviewView';
 import { PosView } from './components/PosView';
@@ -80,8 +114,11 @@ interface NavEntry {
   id: TabId;
   label: string;
   section?: string;
+  keywords?: string;
   icon: typeof Home;
 }
+
+const DRAWER_WIDTH = 264;
 
 const OWNER_ONLY_TABS: TabId[] = [
   'payments',
@@ -105,6 +142,8 @@ export default function App() {
     LS.set('ladli_theme', dark ? 'dark' : 'light');
   }, [dark]);
 
+  const muiTheme = useMemo(() => buildOrbitMuiTheme(dark ? 'dark' : 'light'), [dark]);
+
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
   const [pendingUser, setPendingUser] = useState<UserSession | null>(null);
@@ -114,6 +153,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [inventorySearchPrefill, setInventorySearchPrefill] = useState('');
 
@@ -126,13 +166,10 @@ export default function App() {
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [qrTagProduct, setQrTagProduct] = useState<Product | null>(null);
   const [toastMsg, setToastMsg] = useState('');
-  const toastTimerRef = useRef<number | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 3200);
   }, []);
 
   const lastAuthUidRef = useRef<string | null>(null);
@@ -193,12 +230,21 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        if (user?.active) {
+          setCommandOpen((open) => !open);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [user?.active]);
+
+  useEffect(() => {
+    if (commandOpen) {
+      const id = window.setTimeout(() => commandInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [commandOpen]);
 
   const effectiveUser = useMemo<UserSession | null>(
     () => (user ? { ...user, previewAsStaff: staffPreview } : null),
@@ -213,6 +259,7 @@ export default function App() {
         showToast('This administration area is available to the Owner only.');
         setActiveTab('home');
         setDrawerOpen(false);
+        setCommandOpen(false);
         return;
       }
       if (tab === 'payments') {
@@ -220,6 +267,7 @@ export default function App() {
       }
       setActiveTab(tab);
       setDrawerOpen(false);
+      setCommandOpen(false);
     },
     [effectiveUser, effectiveRole, showToast]
   );
@@ -229,6 +277,7 @@ export default function App() {
       clearFirestoreSessionCache();
       await signOut(auth);
       setDrawerOpen(false);
+      setCommandOpen(false);
       setStaffPreview(false);
       setActiveTab('home');
       showToast('Signed out');
@@ -239,36 +288,52 @@ export default function App() {
 
   const navItems = useMemo<NavEntry[]>(() => {
     const base: NavEntry[] = [
-      { id: 'home', label: 'Overview', section: 'Store Operations', icon: Home },
-      { id: 'sell', label: 'POS & Billing', icon: Receipt },
-      { id: 'salesHistory', label: 'Sales History', icon: FileText },
-      { id: 'returns', label: 'Returns & Credits', icon: RotateCcw },
-      { id: 'items', label: 'Products & Inventory', icon: Package },
-      { id: 'purchases', label: 'Purchases & GRN', icon: Download },
-      { id: 'stockAudit', label: 'Stock Count', icon: ClipboardCheck },
-      { id: 'suppliers', label: 'Supplier Details', icon: Truck },
-      { id: 'bookings', label: 'Bridal Studio', section: 'Customers & Insights', icon: Gem },
-      { id: 'customers', label: 'Customers & Loyalty', icon: Heart },
-      { id: 'offers', label: 'Offers & Coupons', icon: Ticket },
-      { id: 'add', label: 'Add New', icon: PlusSquare },
-      { id: 'dash', label: 'Analytics & Loyalty', icon: BarChart3 },
-      { id: 'reports', label: 'Reports & Exports', icon: FileBarChart },
-      { id: 'dayend', label: 'Day End', icon: CheckCircle2 },
+      { id: 'home', label: 'Overview', section: 'Store Operations', keywords: 'dashboard home kpi', icon: Home },
+      { id: 'sell', label: 'POS & Billing', keywords: 'checkout invoice bill cart', icon: Receipt },
+      { id: 'salesHistory', label: 'Sales History', keywords: 'bills receipts void', icon: FileText },
+      { id: 'returns', label: 'Returns & Credits', keywords: 'refund exchange credit note', icon: RotateCcw },
+      { id: 'items', label: 'Products & Inventory', keywords: 'sku barcode stock catalog', icon: Package },
+      { id: 'purchases', label: 'Purchases & GRN', keywords: 'stock in supplier bill', icon: Download },
+      { id: 'stockAudit', label: 'Stock Count', keywords: 'audit reconcile', icon: ClipboardCheck },
+      { id: 'suppliers', label: 'Supplier Details', keywords: 'vendor', icon: Truck },
+      { id: 'bookings', label: 'Bridal Studio', section: 'Customers & Insights', keywords: 'rental lehenga jewellery appointment', icon: Gem },
+      { id: 'customers', label: 'Customers & Loyalty', keywords: 'crm birthday anniversary points', icon: Heart },
+      { id: 'offers', label: 'Offers & Coupons', keywords: 'promo discount festival', icon: Ticket },
+      { id: 'add', label: 'Add New', keywords: 'quick create expense', icon: PlusSquare },
+      { id: 'dash', label: 'Analytics & Loyalty', keywords: 'charts trends margin', icon: BarChart3 },
+      { id: 'reports', label: 'Reports & Exports', keywords: 'csv pdf backup', icon: FileBarChart },
+      { id: 'dayend', label: 'Day End', keywords: 'closing cash upi tally', icon: CheckCircle2 },
     ];
     if (effectiveRole === 'Owner') {
       base.push(
-        { id: 'payments', label: 'Finance & Payments', section: 'Owner Administration', icon: IndianRupee },
-        { id: 'capital', label: 'Ownership & Capital', icon: Landmark },
-        { id: 'vault', label: 'Vault Management', icon: Vault },
-        { id: 'whatsapp', label: 'WhatsApp Web', icon: MessageCircle },
-        { id: 'staffMgmt', label: 'Staff Management', icon: Users },
-        { id: 'activity', label: 'Activity Log', icon: Clock },
-        { id: 'dbViewer', label: 'Database Viewer', icon: Database },
-        { id: 'settings', label: 'Settings', icon: Settings }
+        { id: 'payments', label: 'Finance & Payments', section: 'Owner Administration', keywords: 'ledger income expense bank', icon: IndianRupee },
+        { id: 'capital', label: 'Ownership & Capital', keywords: 'partners loans equity', icon: Landmark },
+        { id: 'vault', label: 'Vault Management', keywords: 'safe cash reserve', icon: Vault },
+        { id: 'whatsapp', label: 'WhatsApp Web', keywords: 'qr broadcast messages', icon: MessageCircle },
+        { id: 'staffMgmt', label: 'Staff Management', keywords: 'users roles approval', icon: Users },
+        { id: 'activity', label: 'Activity Log', keywords: 'audit trail', icon: Clock },
+        { id: 'dbViewer', label: 'Database Viewer', keywords: 'firestore records', icon: Database },
+        { id: 'settings', label: 'Settings', keywords: 'store config theme', icon: Settings }
       );
     }
     return base;
   }, [effectiveRole]);
+
+  const activeNavEntry = useMemo(
+    () => navItems.find((item) => item.id === activeTab) || navItems[0],
+    [navItems, activeTab]
+  );
+
+  const filteredCommandItems = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return navItems;
+    return navItems.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        (item.section && item.section.toLowerCase().includes(q)) ||
+        (item.keywords && item.keywords.toLowerCase().includes(q))
+    );
+  }, [navItems, globalSearch]);
 
   const mobileBottomNav: Array<{ id: TabId; label: string; icon: typeof Home }> = [
     { id: 'home', label: 'Home', icon: Home },
@@ -291,374 +356,765 @@ export default function App() {
     [effectiveUser, storeConfig, navigate, showToast]
   );
 
-  return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)]">
-      {/* Desktop Sidebar */}
-      {effectiveUser && (
-        <aside className="fixed inset-y-0 left-0 z-30 hidden w-[256px] flex-col border-r border-[var(--border)] bg-[var(--surface)] lg:flex">
-          <div
-            onClick={() => navigate('home')}
-            className="flex h-16 cursor-pointer items-center gap-2.5 border-b border-[var(--border)] px-4"
-          >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-base font-extrabold text-white">
+  const renderDrawerContent = (isMobile = false) => {
+    if (!effectiveUser) return null;
+    const initials = (effectiveUser.name || 'O')
+      .split(/\s+/)
+      .map((s) => s[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <Box
+          onClick={() => navigate('home')}
+          sx={{
+            px: 2,
+            py: 1.75,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1.5,
+            cursor: 'pointer',
+            borderBottom: 1,
+            borderColor: 'divider',
+          }}
+        >
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <Avatar
+              variant="rounded"
+              sx={{
+                width: 38,
+                height: 38,
+                borderRadius: 2.5,
+                background: `linear-gradient(135deg, ${muiTheme.palette.primary.main}, ${muiTheme.palette.secondary.main})`,
+                fontWeight: 800,
+                fontSize: 16,
+              }}
+            >
               O
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+            </Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography
+                variant="caption"
+                sx={{
+                  display: 'block',
+                  fontWeight: 800,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                  color: 'primary.main',
+                  lineHeight: 1.1,
+                }}
+              >
                 Orbit ERP
-              </div>
-              <div className="truncate text-sm font-extrabold text-[var(--ink)]">
+              </Typography>
+              <Typography variant="subtitle2" noWrap sx={{ fontWeight: 800 }}>
                 {storeConfig.name || 'Ladli Beauty'}
-              </div>
-              <div className="truncate text-[11px] text-[var(--ink-muted)]">
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
                 {effectiveUser.name} · {effectiveRole}
-              </div>
-            </div>
-          </div>
+              </Typography>
+            </Box>
+          </Stack>
+          {isMobile && (
+            <IconButton
+              size="small"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDrawerOpen(false);
+              }}
+              aria-label="Close navigation"
+            >
+              <X size={16} />
+            </IconButton>
+          )}
+        </Box>
 
-          <nav className="flex-1 overflow-y-auto px-3 py-3">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <div key={item.id}>
-                  {item.section && (
-                    <div className="mt-3 mb-1 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)] first:mt-0">
-                      {item.section}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => navigate(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold'
-                        : 'text-[var(--ink-muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]'
-                    }`}
+        <List dense sx={{ flex: 1, overflowY: 'auto', px: 1.25, py: 1.25 }}>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <Box key={item.id}>
+                {item.section && (
+                  <ListSubheader
+                    disableSticky
+                    sx={{
+                      bgcolor: 'transparent',
+                      fontSize: 10,
+                      fontWeight: 800,
+                      letterSpacing: '0.08em',
+                      textTransform: 'uppercase',
+                      color: 'text.secondary',
+                      lineHeight: '28px',
+                      mt: 1,
+                      px: 1.25,
+                    }}
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                </div>
-              );
-            })}
-          </nav>
+                    {item.section}
+                  </ListSubheader>
+                )}
+                <ListItemButton
+                  selected={active}
+                  onClick={() => navigate(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  sx={{ py: 0.75, px: 1.25 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 30, color: active ? 'primary.main' : 'text.secondary' }}>
+                    <Icon size={16} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={item.label}
+                    slotProps={{
+                      primary: {
+                        noWrap: true,
+                        sx: {
+                          fontSize: 12.5,
+                          fontWeight: active ? 700 : 600,
+                        },
+                      },
+                    }}
+                  />
+                </ListItemButton>
+              </Box>
+            );
+          })}
+        </List>
 
-          <div className="space-y-2 border-t border-[var(--border)] p-3">
+        <Divider />
+        <Box sx={{ p: 1.5 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25, px: 0.5 }}>
+            <Avatar
+              sx={{
+                width: 28,
+                height: 28,
+                fontSize: 11,
+                fontWeight: 800,
+                bgcolor: alpha(muiTheme.palette.primary.main, 0.14),
+                color: 'primary.main',
+              }}
+            >
+              {initials}
+            </Avatar>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography variant="caption" noWrap sx={{ display: 'block', fontWeight: 700 }}>
+                {effectiveUser.name}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10 }}>
+                {effectiveRole} Session
+              </Typography>
+            </Box>
+            <Chip
+              size="small"
+              label={effectiveRole}
+              color={effectiveRole === 'Owner' ? 'primary' : 'default'}
+              variant="outlined"
+              sx={{ height: 20, fontSize: 10 }}
+            />
+          </Stack>
+
+          <Stack spacing={1}>
             {user?.role === 'Owner' && staffPreview && (
-              <button
-                type="button"
+              <Button
+                fullWidth
+                size="small"
+                variant="contained"
+                color="warning"
+                startIcon={<Eye size={14} />}
                 onClick={() => {
                   setStaffPreview(false);
                   showToast('Returned to Owner view');
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200"
               >
-                <Eye className="h-3.5 w-3.5" />
                 Exit Staff Preview
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
+              fullWidth
+              size="small"
+              variant="outlined"
+              color="error"
+              startIcon={<LogOut size={14} />}
               onClick={handleLogout}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--bad)] hover:bg-red-50 dark:hover:bg-red-950/30"
             >
-              <LogOut className="h-3.5 w-3.5" />
               Sign Out
-            </button>
-          </div>
-        </aside>
-      )}
+            </Button>
+          </Stack>
+        </Box>
+      </Box>
+    );
+  };
 
-      {/* Mobile Drawer */}
-      {effectiveUser && drawerOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={() => setDrawerOpen(false)}
-        >
-          <aside
-            className="flex h-full w-72 flex-col bg-[var(--surface)] p-4 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
+  return (
+    <ThemeProvider theme={muiTheme}>
+      <Box
+        sx={{
+          minHeight: '100vh',
+          bgcolor: 'background.default',
+          color: 'text.primary',
+        }}
+      >
+        {/* Desktop Permanent Drawer */}
+        {effectiveUser && (
+          <Drawer
+            variant="permanent"
+            sx={{
+              display: { xs: 'none', lg: 'block' },
+              '& .MuiDrawer-paper': {
+                width: DRAWER_WIDTH,
+                boxSizing: 'border-box',
+                bgcolor: 'background.paper',
+                borderRight: 1,
+                borderColor: 'divider',
+              },
+            }}
+            open
           >
-            <div className="mb-3 flex items-center justify-between border-b border-[var(--border)] pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-sm font-extrabold text-white">
-                  O
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
-                    Orbit ERP
-                  </div>
-                  <div className="text-sm font-extrabold">{storeConfig.name || 'Ladli Beauty'}</div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    {effectiveUser.name} · {effectiveRole}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                className="rounded-lg border border-[var(--border)] p-1.5"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <nav className="flex-1 space-y-0.5 overflow-y-auto">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <div key={item.id}>
-                    {item.section && (
-                      <div className="mt-3 mb-1 px-2 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                        {item.section}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigate(item.id)}
-                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold ${
-                        active
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-bold'
-                          : 'text-[var(--ink-muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{item.label}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </nav>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--bad)]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
-            </button>
-          </aside>
-        </div>
-      )}
+            {renderDrawerContent(false)}
+          </Drawer>
+        )}
 
-      {/* Main Column */}
-      <div className={effectiveUser ? 'lg:pl-[256px]' : ''}>
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-3 sm:px-6 lg:h-16">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {effectiveUser && (
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Open menu"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] lg:hidden"
-              >
-                <Menu className="h-4 w-4" />
-              </button>
-            )}
-            <span
-              onClick={() => (effectiveUser ? navigate('home') : undefined)}
-              className="cursor-pointer whitespace-nowrap text-sm font-extrabold tracking-tight text-[var(--ink)] lg:hidden"
-            >
-              Orbit ERP · {storeConfig.name || 'Ladli Beauty'}
-            </span>
+        {/* Mobile Temporary Drawer */}
+        {effectiveUser && (
+          <Drawer
+            variant="temporary"
+            open={drawerOpen}
+            onClose={() => setDrawerOpen(false)}
+            ModalProps={{ keepMounted: true }}
+            sx={{
+              display: { xs: 'block', lg: 'none' },
+              '& .MuiDrawer-paper': {
+                width: 288,
+                boxSizing: 'border-box',
+                bgcolor: 'background.paper',
+              },
+            }}
+          >
+            {renderDrawerContent(true)}
+          </Drawer>
+        )}
 
-            {effectiveUser && (
-              <div className="hidden h-9 w-72 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 sm:flex lg:w-96">
-                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && globalSearch.trim()) {
-                      setInventorySearchPrefill(globalSearch.trim());
-                      navigate('items');
-                    }
-                    if (e.key === 'Escape') setGlobalSearch('');
-                  }}
-                  placeholder="Search product, SKU or barcode…"
-                  className="w-full border-0 bg-transparent text-xs outline-none"
-                />
-                <kbd className="hidden whitespace-nowrap rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)] md:inline-block">
-                  Ctrl K
-                </kbd>
-              </div>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {user?.role === 'Owner' && staffPreview && (
-              <button
-                type="button"
-                onClick={() => setStaffPreview(false)}
-                className="inline-flex h-9 items-center gap-1 rounded-lg bg-amber-100 px-2.5 text-xs font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Exit Staff Preview</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setDark((d) => !d)}
-              title="Toggle Dark/Light Mode"
-              aria-label="Toggle Dark/Light Mode"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        {/* Main Column */}
+        <Box
+          sx={{
+            pl: { lg: effectiveUser ? `${DRAWER_WIDTH}px` : 0 },
+            minHeight: '100vh',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <AppBar
+            position="sticky"
+            color="default"
+            elevation={0}
+            sx={{
+              bgcolor: alpha(muiTheme.palette.background.paper, 0.86),
+              backdropFilter: 'blur(12px)',
+              borderBottom: 1,
+              borderColor: 'divider',
+              color: 'text.primary',
+            }}
+          >
+            <Toolbar
+              sx={{
+                minHeight: { xs: 58, lg: 64 },
+                px: { xs: 1.5, sm: 3 },
+                justifyContent: 'space-between',
+                gap: 1.5,
+              }}
             >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            {effectiveUser && (
-              <>
-                <span className="hidden whitespace-nowrap text-xs font-medium text-[var(--ink-muted)] md:inline-block">
-                  {effectiveUser.name} · {effectiveRole}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] px-3 text-xs font-semibold text-[var(--bad)] hover:bg-red-50 dark:hover:bg-red-950/30"
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0, flex: 1 }}>
+                {effectiveUser && (
+                  <IconButton
+                    onClick={() => setDrawerOpen(true)}
+                    aria-label="Open menu"
+                    size="small"
+                    sx={{
+                      display: { lg: 'none' },
+                      border: 1,
+                      borderColor: 'divider',
+                      borderRadius: 2,
+                    }}
+                  >
+                    <Menu size={18} />
+                  </IconButton>
+                )}
+
+                <Box
+                  onClick={() => (effectiveUser ? navigate('home') : undefined)}
+                  sx={{ cursor: effectiveUser ? 'pointer' : 'default', minWidth: 0 }}
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Sign Out</span>
-                </button>
+                  <Typography
+                    variant="subtitle2"
+                    noWrap
+                    sx={{ fontWeight: 800, display: { xs: 'block', lg: 'none' } }}
+                  >
+                    Orbit ERP · {storeConfig.name || 'Ladli Beauty'}
+                  </Typography>
+                  {effectiveUser && (
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                      sx={{ alignItems: 'center', display: { xs: 'none', lg: 'flex' } }}
+                    >
+                      <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                        {activeNavEntry?.label || 'Overview'}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label="Live Sync"
+                        color="success"
+                        variant="outlined"
+                        sx={{ height: 22, fontSize: 10.5 }}
+                      />
+                    </Stack>
+                  )}
+                </Box>
+
+                {effectiveUser && (
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={() => setCommandOpen(true)}
+                    startIcon={<Search size={14} />}
+                    sx={{
+                      display: { xs: 'none', sm: 'inline-flex' },
+                      ml: { lg: 2 },
+                      width: { sm: 250, md: 340 },
+                      justifyContent: 'space-between',
+                      color: 'text.secondary',
+                      borderColor: 'divider',
+                      bgcolor: 'background.default',
+                      fontWeight: 500,
+                      px: 1.5,
+                      py: 0.75,
+                    }}
+                    endIcon={
+                      <Chip
+                        size="small"
+                        label="Ctrl K"
+                        sx={{
+                          height: 20,
+                          fontSize: 10,
+                          bgcolor: 'background.paper',
+                          border: 1,
+                          borderColor: 'divider',
+                        }}
+                      />
+                    }
+                  >
+                    <Box component="span" sx={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      Search pages, SKU or barcode…
+                    </Box>
+                  </Button>
+                )}
+              </Stack>
+
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+                {effectiveUser && (
+                  <>
+                    <Tooltip title="Quick Search & Command Palette (Ctrl+K)">
+                      <IconButton
+                        size="small"
+                        onClick={() => setCommandOpen(true)}
+                        sx={{
+                          display: { sm: 'none' },
+                          border: 1,
+                          borderColor: 'divider',
+                          borderRadius: 2,
+                        }}
+                      >
+                        <Search size={16} />
+                      </IconButton>
+                    </Tooltip>
+
+                    <Button
+                      variant="contained"
+                      size="small"
+                      startIcon={<Receipt size={15} />}
+                      onClick={() => navigate('sell')}
+                      sx={{
+                        display: { xs: 'none', sm: 'inline-flex' },
+                        px: 1.75,
+                        height: 36,
+                      }}
+                    >
+                      Quick POS
+                    </Button>
+                  </>
+                )}
+
+                {user?.role === 'Owner' && staffPreview && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="warning"
+                    startIcon={<Eye size={14} />}
+                    onClick={() => setStaffPreview(false)}
+                    sx={{ height: 36 }}
+                  >
+                    <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                      Exit Staff Preview
+                    </Box>
+                  </Button>
+                )}
+
+                <Tooltip title={dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
+                  <IconButton
+                    onClick={() => setDark((d) => !d)}
+                    aria-label="Toggle Dark/Light Mode"
+                    size="small"
+                    sx={{
+                      width: 36,
+                      height: 36,
+                      border: 1,
+                      borderColor: 'divider',
+                      borderRadius: 2,
+                      bgcolor: 'background.paper',
+                    }}
+                  >
+                    {dark ? <Sun size={16} /> : <Moon size={16} />}
+                  </IconButton>
+                </Tooltip>
+
+                {effectiveUser && (
+                  <Tooltip title="Sign Out">
+                    <IconButton
+                      onClick={handleLogout}
+                      aria-label="Sign Out"
+                      size="small"
+                      color="error"
+                      sx={{
+                        width: 36,
+                        height: 36,
+                        border: 1,
+                        borderColor: 'divider',
+                        borderRadius: 2,
+                      }}
+                    >
+                      <LogOut size={16} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+              </Stack>
+            </Toolbar>
+          </AppBar>
+
+          <Box
+            component="main"
+            sx={{
+              width: '100%',
+              maxWidth: 1440,
+              mx: 'auto',
+              px: { xs: 1.5, sm: 3 },
+              pt: { xs: 2, lg: 3 },
+              pb: { xs: 11, lg: 6 },
+              flex: 1,
+            }}
+          >
+            {!authReady ? (
+              <Paper
+                variant="outlined"
+                sx={{
+                  mx: 'auto',
+                  my: 10,
+                  maxWidth: 400,
+                  p: 4,
+                  textAlign: 'center',
+                  borderRadius: 4,
+                }}
+              >
+                <Sparkles size={24} style={{ margin: '0 auto 8px', opacity: 0.8 }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                  Connecting to Orbit ERP
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Syncing {storeConfig.name || 'Ladli Beauty'} Cloud Database…
+                </Typography>
+              </Paper>
+            ) : !effectiveUser || !opsProps ? (
+              <LoginView pendingUser={pendingUser} authError={authError} onToast={showToast} />
+            ) : (
+              <>
+                {activeTab === 'home' && <OverviewView {...opsProps} />}
+                {activeTab === 'sell' && (
+                  <PosView
+                    user={effectiveUser}
+                    cats={DEFAULT_CATS}
+                    storeConfig={storeConfig}
+                    onNavigate={navigate}
+                    onToast={showToast}
+                    onOpenProductDetail={(item) => setDetailProduct(item)}
+                    onOpenQrTag={(item) => setQrTagProduct(item)}
+                  />
+                )}
+                {activeTab === 'items' && (
+                  <InventoryView
+                    user={effectiveUser}
+                    cats={DEFAULT_CATS}
+                    storeConfig={storeConfig}
+                    initialSearch={inventorySearchPrefill}
+                    onToast={showToast}
+                    onOpenProductDetail={(item) => setDetailProduct(item)}
+                    onOpenQrTag={(item) => setQrTagProduct(item)}
+                  />
+                )}
+                {activeTab === 'returns' && <ReturnsView {...opsProps} />}
+                {activeTab === 'offers' && <OffersView {...opsProps} />}
+                {activeTab === 'salesHistory' && <SalesHistoryView {...opsProps} />}
+                {activeTab === 'bookings' && <BookingsView {...opsProps} />}
+                {activeTab === 'customers' && <CustomersView {...opsProps} />}
+                {activeTab === 'suppliers' && <SuppliersView {...opsProps} />}
+                {activeTab === 'purchases' && <PurchasesView {...opsProps} />}
+                {activeTab === 'stockAudit' && <StockAuditView {...opsProps} />}
+                {activeTab === 'dash' && <AnalyticsView {...opsProps} />}
+                {activeTab === 'reports' && <ReportsView {...opsProps} />}
+                {activeTab === 'add' && (
+                  <AddHubView
+                    {...opsProps}
+                    onOpenExpense={() => {
+                      setFinanceJump((prev) => ({
+                        step: 'transactions',
+                        category: 'expense',
+                        key: prev.key + 1,
+                      }));
+                      setActiveTab('payments');
+                    }}
+                  />
+                )}
+                {activeTab === 'dayend' && (
+                  <DayEndView user={effectiveUser} onToast={showToast} />
+                )}
+                {activeTab === 'payments' && (
+                  <PaymentsView
+                    key={financeJump.key}
+                    {...opsProps}
+                    initialStep={financeJump.step}
+                    initialCategory={financeJump.category}
+                  />
+                )}
+                {activeTab === 'capital' && <CapitalView {...opsProps} />}
+                {activeTab === 'vault' && <VaultView {...opsProps} />}
+                {activeTab === 'whatsapp' && <WhatsappView {...opsProps} />}
+                {activeTab === 'staffMgmt' && <StaffMgmtView {...opsProps} />}
+                {activeTab === 'activity' && <ActivityView {...opsProps} />}
+                {activeTab === 'dbViewer' && <DbViewerView {...opsProps} />}
+                {activeTab === 'settings' && (
+                  <SettingsView
+                    {...opsProps}
+                    onToggleTheme={() => setDark((d) => !d)}
+                    onToggleStaffPreview={() => {
+                      setStaffPreview((p) => {
+                        const next = !p;
+                        if (next) setActiveTab('home');
+                        return next;
+                      });
+                    }}
+                  />
+                )}
               </>
             )}
-          </div>
-        </header>
+          </Box>
+        </Box>
 
-        <main className="mx-auto max-w-[1440px] px-3 py-4 pb-24 sm:px-6 lg:py-6 lg:pb-12">
-          {!authReady ? (
-            <div className="mx-auto my-20 max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--ink-muted)]">
-              Connecting to Orbit ERP · {storeConfig.name || 'Ladli Beauty'} Database…
-            </div>
-          ) : !effectiveUser || !opsProps ? (
-            <LoginView pendingUser={pendingUser} authError={authError} onToast={showToast} />
-          ) : (
-            <>
-              {activeTab === 'home' && <OverviewView {...opsProps} />}
-              {activeTab === 'sell' && (
-                <PosView
-                  user={effectiveUser}
-                  cats={DEFAULT_CATS}
-                  storeConfig={storeConfig}
-                  onNavigate={navigate}
-                  onToast={showToast}
-                  onOpenProductDetail={(item) => setDetailProduct(item)}
-                  onOpenQrTag={(item) => setQrTagProduct(item)}
-                />
-              )}
-              {activeTab === 'items' && (
-                <InventoryView
-                  user={effectiveUser}
-                  cats={DEFAULT_CATS}
-                  storeConfig={storeConfig}
-                  initialSearch={inventorySearchPrefill}
-                  onToast={showToast}
-                  onOpenProductDetail={(item) => setDetailProduct(item)}
-                  onOpenQrTag={(item) => setQrTagProduct(item)}
-                />
-              )}
-              {activeTab === 'returns' && <ReturnsView {...opsProps} />}
-              {activeTab === 'offers' && <OffersView {...opsProps} />}
-              {activeTab === 'salesHistory' && <SalesHistoryView {...opsProps} />}
-              {activeTab === 'bookings' && <BookingsView {...opsProps} />}
-              {activeTab === 'customers' && <CustomersView {...opsProps} />}
-              {activeTab === 'suppliers' && <SuppliersView {...opsProps} />}
-              {activeTab === 'purchases' && <PurchasesView {...opsProps} />}
-              {activeTab === 'stockAudit' && <StockAuditView {...opsProps} />}
-              {activeTab === 'dash' && <AnalyticsView {...opsProps} />}
-              {activeTab === 'reports' && <ReportsView {...opsProps} />}
-              {activeTab === 'add' && (
-                <AddHubView
-                  {...opsProps}
-                  onOpenExpense={() => {
-                    setFinanceJump((prev) => ({
-                      step: 'transactions',
-                      category: 'expense',
-                      key: prev.key + 1,
-                    }));
-                    setActiveTab('payments');
-                  }}
-                />
-              )}
-              {activeTab === 'dayend' && (
-                <DayEndView user={effectiveUser} onToast={showToast} />
-              )}
-              {activeTab === 'payments' && (
-                <PaymentsView
-                  key={financeJump.key}
-                  {...opsProps}
-                  initialStep={financeJump.step}
-                  initialCategory={financeJump.category}
-                />
-              )}
-              {activeTab === 'capital' && <CapitalView {...opsProps} />}
-              {activeTab === 'vault' && <VaultView {...opsProps} />}
-              {activeTab === 'whatsapp' && <WhatsappView {...opsProps} />}
-              {activeTab === 'staffMgmt' && <StaffMgmtView {...opsProps} />}
-              {activeTab === 'activity' && <ActivityView {...opsProps} />}
-              {activeTab === 'dbViewer' && <DbViewerView {...opsProps} />}
-              {activeTab === 'settings' && (
-                <SettingsView
-                  {...opsProps}
-                  onToggleTheme={() => setDark((d) => !d)}
-                  onToggleStaffPreview={() => {
-                    setStaffPreview((p) => {
-                      const next = !p;
-                      if (next) setActiveTab('home');
-                      return next;
-                    });
-                  }}
-                />
-              )}
-            </>
-          )}
-        </main>
-      </div>
+        {/* Mobile Bottom Navigation */}
+        {effectiveUser && (
+          <Paper
+            elevation={4}
+            sx={{
+              position: 'fixed',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              zIndex: 20,
+              display: { xs: 'block', lg: 'none' },
+              borderTop: 1,
+              borderColor: 'divider',
+            }}
+          >
+            <BottomNavigation
+              showLabels
+              value={mobileBottomNav.some((n) => n.id === activeTab) ? activeTab : false}
+              onChange={(_e, nextTab: TabId) => navigate(nextTab)}
+              sx={{ height: 58, bgcolor: 'background.paper' }}
+            >
+              {mobileBottomNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <BottomNavigationAction
+                    key={item.id}
+                    value={item.id}
+                    label={item.label}
+                    icon={<Icon size={17} />}
+                    sx={{
+                      minWidth: 0,
+                      '&.Mui-selected': { color: 'primary.main' },
+                    }}
+                  />
+                );
+              })}
+            </BottomNavigation>
+          </Paper>
+        )}
 
-      {/* Mobile Bottom Navigation */}
-      {effectiveUser && (
-        <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur lg:hidden">
-          {mobileBottomNav.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigate(item.id)}
-                className={`flex min-h-[52px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
-                  active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
-                }`}
+        {/* Command Palette Dialog (Ctrl+K) */}
+        <Dialog
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+          fullWidth
+          maxWidth="sm"
+        >
+          <DialogContent sx={{ p: 2 }}>
+            <TextField
+              inputRef={commandInputRef}
+              fullWidth
+              size="small"
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && globalSearch.trim()) {
+                  if (filteredCommandItems.length === 1) {
+                    navigate(filteredCommandItems[0].id);
+                  } else {
+                    setInventorySearchPrefill(globalSearch.trim());
+                    navigate('items');
+                  }
+                }
+              }}
+              placeholder="Jump to module or press Enter to search Inventory by product/SKU/barcode…"
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Command size={16} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: globalSearch ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setGlobalSearch('')}>
+                        <X size={14} />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : null,
+                },
+              }}
+            />
+
+            {globalSearch.trim() && (
+              <Button
+                fullWidth
+                variant="outlined"
+                size="small"
+                endIcon={<ArrowRight size={14} />}
+                onClick={() => {
+                  setInventorySearchPrefill(globalSearch.trim());
+                  navigate('items');
+                }}
+                sx={{ mt: 1.25, justifyContent: 'space-between' }}
               >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
+                <span>
+                  Search Inventory for &ldquo;{globalSearch.trim()}&rdquo;
+                </span>
+              </Button>
+            )}
 
-      {/* Modals */}
-      <ProductDetailModal
-        item={detailProduct}
-        onClose={() => setDetailProduct(null)}
-        onPrintTag={(item) => setQrTagProduct(item)}
-      />
-      <QrTagModal
-        item={qrTagProduct}
-        user={effectiveUser}
-        onClose={() => setQrTagProduct(null)}
-        onToast={showToast}
-      />
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mt: 1.5, mb: 1 }}>
+              <Chip
+                size="small"
+                icon={<Receipt size={13} />}
+                label="New POS Bill"
+                onClick={() => navigate('sell')}
+                clickable
+                color="primary"
+                variant="outlined"
+              />
+              <Chip
+                size="small"
+                icon={<Gem size={13} />}
+                label="Bridal Studio"
+                onClick={() => navigate('bookings')}
+                clickable
+                variant="outlined"
+              />
+              <Chip
+                size="small"
+                icon={<CheckCircle2 size={13} />}
+                label="Close Day End"
+                onClick={() => navigate('dayend')}
+                clickable
+                variant="outlined"
+              />
+              <Chip
+                size="small"
+                icon={dark ? <Sun size={13} /> : <Moon size={13} />}
+                label={dark ? 'Light Theme' : 'Dark Theme'}
+                onClick={() => setDark((d) => !d)}
+                clickable
+                variant="outlined"
+              />
+            </Stack>
 
-      {/* Toast */}
-      {toastMsg && (
-        <div className="fixed bottom-16 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-neutral-900 px-4 py-2 text-xs font-semibold text-white shadow-lg dark:bg-neutral-100 dark:text-neutral-900 lg:bottom-6">
-          {toastMsg}
-        </div>
-      )}
-    </div>
+            <Divider sx={{ my: 1 }} />
+
+            <List dense sx={{ maxHeight: 300, overflowY: 'auto', p: 0 }}>
+              {filteredCommandItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <ListItemButton
+                    key={item.id}
+                    selected={activeTab === item.id}
+                    onClick={() => navigate(item.id)}
+                  >
+                    <ListItemIcon sx={{ minWidth: 32 }}>
+                      <Icon size={16} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={item.label}
+                      secondary={item.section}
+                      slotProps={{
+                        primary: { sx: { fontSize: 13, fontWeight: 700 } },
+                        secondary: { sx: { fontSize: 11 } },
+                      }}
+                    />
+                  </ListItemButton>
+                );
+              })}
+            </List>
+          </DialogContent>
+        </Dialog>
+
+        {/* Modals */}
+        <ProductDetailModal
+          item={detailProduct}
+          onClose={() => setDetailProduct(null)}
+          onPrintTag={(item) => setQrTagProduct(item)}
+        />
+        <QrTagModal
+          item={qrTagProduct}
+          user={effectiveUser}
+          onClose={() => setQrTagProduct(null)}
+          onToast={showToast}
+        />
+
+        {/* MUI Snackbar Toast */}
+        <Snackbar
+          open={Boolean(toastMsg)}
+          autoHideDuration={3400}
+          onClose={() => setToastMsg('')}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+          sx={{ mb: { xs: 7, lg: 1 } }}
+        >
+          <Alert
+            onClose={() => setToastMsg('')}
+            severity="info"
+            variant="filled"
+            sx={{ borderRadius: 2.5, fontWeight: 600, fontSize: 12.5 }}
+          >
+            {toastMsg}
+          </Alert>
+        </Snackbar>
+      </Box>
+    </ThemeProvider>
   );
 }

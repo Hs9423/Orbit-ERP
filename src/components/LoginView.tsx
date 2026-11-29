@@ -6,7 +6,41 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { Eye, EyeOff, KeyRound, LogOut, Mail, ShieldAlert, Store, UserPlus } from 'lucide-react';
+import {
+  Alert,
+  Avatar,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Divider,
+  IconButton,
+  InputAdornment,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+  alpha,
+  useTheme,
+} from '@mui/material';
+import {
+  Eye,
+  EyeOff,
+  Gem,
+  KeyRound,
+  LogOut,
+  Mail,
+  MessageCircle,
+  QrCode,
+  Receipt,
+  ShieldAlert,
+  Store,
+  User,
+  UserPlus,
+} from 'lucide-react';
 import type { UserSession } from '../types/erp';
 import { auth, formatAccountHandle, resolveAuthEmail } from '../lib/firebase';
 
@@ -41,6 +75,7 @@ function mapFirebaseAuthError(err: unknown): string {
 }
 
 export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
+  const theme = useTheme();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -134,213 +169,330 @@ export function LoginView({ pendingUser, authError, onToast }: LoginViewProps) {
 
   if (pendingUser && !pendingUser.active) {
     return (
-      <div className="mx-auto my-10 max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-sm">
-        <div className="mb-4 flex items-center gap-3 border-b border-[var(--border)] pb-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-100 text-[var(--warn)] dark:bg-amber-950/40">
-            <ShieldAlert className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold text-[var(--ink)]">Access Pending Owner Approval</h1>
-            <p className="text-xs text-[var(--ink-muted)]">Orbit ERP · Ladli Beauty · Sikandra, Agra</p>
-          </div>
-        </div>
-        <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
-          Signed in as <b className="font-data text-[var(--ink)]">{formatAccountHandle(pendingUser.email)}</b>.
-          Your staff account has been created and is waiting for the store owner to activate it.
-        </p>
-        <p className="mt-2 text-xs leading-relaxed text-[var(--ink-muted)]">
-          Ask the store owner to approve your username in <b>Staff Management</b>, then sign in again.
-        </p>
-        <button
-          type="button"
-          onClick={() => signOut(auth)}
-          className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-[var(--border)] px-4 py-2 text-xs font-semibold text-[var(--bad)] hover:bg-red-50 dark:hover:bg-red-950/30"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          Sign Out &amp; Switch User
-        </button>
-      </div>
+      <Card sx={{ mx: 'auto', my: 6, maxWidth: 460 }}>
+        <CardContent sx={{ p: 3.5 }}>
+          <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mb: 2.5 }}>
+            <Avatar
+              variant="rounded"
+              sx={{
+                width: 44,
+                height: 44,
+                bgcolor: alpha(theme.palette.warning.main, 0.14),
+                color: 'warning.main',
+              }}
+            >
+              <ShieldAlert size={22} />
+            </Avatar>
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Access Pending Owner Approval
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Orbit ERP · Ladli Beauty · Sikandra, Agra
+              </Typography>
+            </Box>
+          </Stack>
+          <Divider sx={{ mb: 2.5 }} />
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, lineHeight: 1.65 }}>
+            Signed in as{' '}
+            <Box component="span" className="font-data" sx={{ fontWeight: 700, color: 'text.primary' }}>
+              {formatAccountHandle(pendingUser.email)}
+            </Box>
+            . Your staff account has been created and is waiting for the store owner to activate it.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 3, lineHeight: 1.65 }}>
+            Ask the store owner to approve your username in <strong>Staff Management</strong>, then sign in again.
+          </Typography>
+          <Button
+            fullWidth
+            variant="outlined"
+            color="error"
+            startIcon={<LogOut size={16} />}
+            onClick={() => signOut(auth)}
+            sx={{ py: 1.1 }}
+          >
+            Sign Out &amp; Switch User
+          </Button>
+        </CardContent>
+      </Card>
     );
   }
 
   const displayError = localError || authError;
 
   return (
-    <div className="mx-auto my-10 max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-sm">
-      <div className="mb-5 flex items-center gap-3 border-b border-[var(--border)] pb-4">
-        <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--accent)] text-base font-extrabold text-white">
-          <Store className="h-5 w-5" />
-        </div>
-        <div>
-          <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-            Orbit ERP
-          </h1>
-          <p className="text-xs text-[var(--ink-muted)]">
-            Ladli Beauty · Sikandra, Agra · Cosmetics, Jewellery &amp; Bridal Studio
-          </p>
-        </div>
-      </div>
+    <Card
+      sx={{
+        mx: 'auto',
+        my: { xs: 2, md: 5 },
+        maxWidth: 920,
+        overflow: 'hidden',
+        display: 'grid',
+        gridTemplateColumns: { xs: '1fr', md: '1fr 1.08fr' },
+      }}
+    >
+      {/* Left Brand Showcase */}
+      <Box
+        sx={{
+          p: { xs: 3, md: 4 },
+          color: '#ffffff',
+          background: `linear-gradient(145deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.dark} 55%, #3b1025 100%)`,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: 3,
+        }}
+      >
+        <Box>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
+            <Avatar
+              variant="rounded"
+              sx={{
+                width: 44,
+                height: 44,
+                bgcolor: 'rgba(255,255,255,0.16)',
+                backdropFilter: 'blur(6px)',
+                border: '1px solid rgba(255,255,255,0.25)',
+              }}
+            >
+              <Store size={22} color="#ffffff" />
+            </Avatar>
+            <Box>
+              <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.15 }}>
+                Orbit ERP
+              </Typography>
+              <Typography variant="caption" sx={{ opacity: 0.85 }}>
+                Ladli Beauty · Sikandra, Agra
+              </Typography>
+            </Box>
+          </Stack>
 
-      {/* Mode Switch */}
-      <div className="mb-4 grid grid-cols-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1 text-xs">
-        <button
-          type="button"
-          onClick={() => {
-            setMode('signin');
+          <Typography variant="h4" sx={{ fontWeight: 800, mb: 1.5, lineHeight: 1.2 }}>
+            Retail POS, Bridal Studio &amp; Cloud Finance
+          </Typography>
+          <Typography variant="body2" sx={{ opacity: 0.88, lineHeight: 1.65 }}>
+            Unified store operations for cosmetics, imitation jewellery, bridal rentals, barcode tagging, and WhatsApp customer engagement.
+          </Typography>
+        </Box>
+
+        <Stack spacing={1.25}>
+          {[
+            { icon: Receipt, label: 'Fast POS Billing & Split Cash/UPI' },
+            { icon: QrCode, label: 'Barcode & QR Inventory Tagging' },
+            { icon: Gem, label: 'Bridal Studio Orders & Rentals' },
+            { icon: MessageCircle, label: 'WhatsApp Receipt & Wish Automation' },
+          ].map((feat) => {
+            const Icon = feat.icon;
+            return (
+              <Stack
+                key={feat.label}
+                direction="row"
+                spacing={1.25}
+                sx={{
+                  alignItems: 'center',
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 2.5,
+                  bgcolor: 'rgba(255,255,255,0.1)',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                }}
+              >
+                <Icon size={16} />
+                <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                  {feat.label}
+                </Typography>
+              </Stack>
+            );
+          })}
+        </Stack>
+      </Box>
+
+      {/* Right Auth Form */}
+      <CardContent sx={{ p: { xs: 3, md: 4 }, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+        <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+          <Typography variant="h6" sx={{ fontWeight: 800 }}>
+            {mode === 'signin' ? 'Welcome back' : 'Create store account'}
+          </Typography>
+          <Chip size="small" label="Cloud Sync" color="primary" variant="outlined" />
+        </Stack>
+
+        <Tabs
+          value={mode}
+          onChange={(_e, val: 'signin' | 'signup') => {
+            setMode(val);
             setLocalError('');
           }}
-          className={`flex items-center justify-center gap-1.5 rounded-md py-2 font-bold transition-colors ${
-            mode === 'signin'
-              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-xs'
-              : 'text-[var(--ink-muted)]'
-          }`}
-        >
-          <KeyRound className="h-3.5 w-3.5" />
-          Sign In
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('signup');
-            setLocalError('');
+          variant="fullWidth"
+          sx={{
+            mb: 3,
+            bgcolor: 'background.default',
+            borderRadius: 2.5,
+            p: 0.5,
+            minHeight: 40,
+            '& .MuiTabs-indicator': { display: 'none' },
+            '& .MuiTab-root': {
+              minHeight: 36,
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 700,
+              fontSize: 13,
+            },
+            '& .Mui-selected': {
+              bgcolor: 'background.paper',
+              color: 'primary.main',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
+            },
           }}
-          className={`flex items-center justify-center gap-1.5 rounded-md py-2 font-bold transition-colors ${
-            mode === 'signup'
-              ? 'bg-[var(--surface)] text-[var(--accent)] shadow-xs'
-              : 'text-[var(--ink-muted)]'
-          }`}
         >
-          <UserPlus className="h-3.5 w-3.5" />
-          Create Account
-        </button>
-      </div>
+          <Tab value="signin" icon={<KeyRound size={15} />} iconPosition="start" label="Sign In" />
+          <Tab value="signup" icon={<UserPlus size={15} />} iconPosition="start" label="Create Account" />
+        </Tabs>
 
-      <form onSubmit={handleSubmit} className="space-y-3">
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-            Username *
-          </label>
-          <input
-            type="text"
-            autoComplete="username"
-            required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="e.g. himanshu or staff1"
-            className="w-full rounded-lg px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-          />
-        </div>
-
-        {mode === 'signup' && (
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-              Full Name *
-            </label>
-            <input
-              type="text"
-              autoComplete="name"
+        <Box component="form" onSubmit={handleSubmit}>
+          <Stack spacing={2}>
+            <TextField
+              label="Username or Email"
+              autoComplete="username"
               required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Himanshu Sharma"
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+              fullWidth
+              size="small"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="e.g. himanshu or staff1"
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <User size={16} />
+                    </InputAdornment>
+                  ),
+                },
+              }}
             />
-          </div>
-        )}
 
-        <div>
-          <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-            Password *
-          </label>
-          <div className="relative">
-            <input
+            {mode === 'signup' && (
+              <TextField
+                label="Full Name"
+                autoComplete="name"
+                required
+                fullWidth
+                size="small"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Himanshu Sharma"
+              />
+            )}
+
+            <TextField
+              label="Password"
               type={showPassword ? 'text' : 'password'}
               autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
               required
-              minLength={6}
+              fullWidth
+              size="small"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 6 characters"
-              className="w-full rounded-lg px-3 py-2 pr-10 text-sm outline-none focus:border-[var(--accent)]"
+              slotProps={{
+                htmlInput: { minLength: 6 },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <KeyRound size={16} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }}
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((s) => !s)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+
+            {mode === 'signup' && (
+              <TextField
+                label="Confirm Password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                fullWidth
+                size="small"
+                slotProps={{ htmlInput: { minLength: 6 } }}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+              />
+            )}
+
+            {mode === 'signin' && (
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={resetLoading}
+                  onClick={handleForgotPassword}
+                  startIcon={<Mail size={13} />}
+                  sx={{ fontSize: 12 }}
+                >
+                  {resetLoading ? 'Sending Reset Link…' : 'Forgot Password?'}
+                </Button>
+              </Box>
+            )}
+
+            {resetMessage && (
+              <Alert severity="success" sx={{ borderRadius: 2.5, fontSize: 12 }}>
+                {resetMessage}
+              </Alert>
+            )}
+
+            {displayError && (
+              <Alert severity="error" sx={{ borderRadius: 2.5, fontSize: 12 }}>
+                {displayError}
+              </Alert>
+            )}
+
+            <Button
+              type="submit"
+              variant="contained"
+              fullWidth
+              size="large"
+              disabled={loading}
+              startIcon={
+                loading ? (
+                  <CircularProgress size={16} color="inherit" />
+                ) : mode === 'signin' ? (
+                  <KeyRound size={17} />
+                ) : (
+                  <UserPlus size={17} />
+                )
+              }
+              sx={{ py: 1.25 }}
             >
-              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-          </div>
-        </div>
+              {loading
+                ? mode === 'signin'
+                  ? 'Signing In…'
+                  : 'Creating Account…'
+                : mode === 'signin'
+                  ? 'Sign In'
+                  : 'Create Account & Sign In'}
+            </Button>
+          </Stack>
+        </Box>
 
-        {mode === 'signup' && (
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--ink-muted)]">
-              Confirm Password *
-            </label>
-            <input
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              required
-              minLength={6}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter password"
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          {mode === 'signin' ? (
-            <button
-              type="button"
-              disabled={resetLoading}
-              onClick={handleForgotPassword}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline disabled:opacity-50"
-            >
-              <Mail className="h-3 w-3" />
-              {resetLoading ? 'Sending Reset Link…' : 'Forgot Password?'}
-            </button>
-          ) : (
-            <span />
-          )}
-        </div>
-
-        {resetMessage && (
-          <div className="rounded-lg border border-[var(--ok)] bg-emerald-50 px-3 py-2 text-xs font-medium text-[var(--ok)] dark:bg-emerald-950/30">
-            {resetMessage}
-          </div>
-        )}
-
-        {displayError && (
-          <div className="rounded-lg border border-[var(--bad)] bg-red-50 px-3 py-2 text-xs font-medium text-[var(--bad)] dark:bg-red-950/30">
-            {displayError}
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[var(--accent-dark)] disabled:opacity-50"
-        >
-          {mode === 'signin' ? <KeyRound className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-          {loading
-            ? mode === 'signin'
-              ? 'Signing In…'
-              : 'Creating Account…'
-            : mode === 'signin'
-              ? 'Sign In'
-              : 'Create Account & Sign In'}
-        </button>
-      </form>
-
-      <div className="mt-5 border-t border-dashed border-[var(--border)] pt-3 text-[11px] leading-relaxed text-[var(--ink-muted)]">
-        {mode === 'signup'
-          ? 'The very first account created automatically becomes the Store Owner. Invited staff usernames unlock POS and inventory immediately; new uninvited usernames wait for owner approval.'
-          : 'Sign in using your store username and password. Need an account? Switch to Create Account above.'}
-      </div>
-    </div>
+        <Divider sx={{ my: 2.5, borderStyle: 'dashed' }} />
+        <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+          {mode === 'signup'
+            ? 'The very first account created automatically becomes the Store Owner. Invited staff usernames unlock POS and inventory immediately; new uninvited usernames wait for owner approval.'
+            : 'Sign in using your store username and password. Need an account? Switch to Create Account above.'}
+        </Typography>
+      </CardContent>
+    </Card>
   );
 }

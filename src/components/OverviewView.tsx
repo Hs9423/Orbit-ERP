@@ -1,6 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Chart from 'chart.js/auto';
 import {
+  Alert,
+  Avatar,
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardContent,
+  Chip,
+  Divider,
+  LinearProgress,
+  Paper,
+  Stack,
+  Typography,
+  alpha,
+  useTheme,
+} from '@mui/material';
+import {
   Receipt,
   Package,
   Download,
@@ -17,6 +34,9 @@ import {
   Sparkles,
   MessageCircle,
   Cake,
+  TrendingUp,
+  AlertTriangle,
+  Wallet,
 } from 'lucide-react';
 import type {
   BridalBooking,
@@ -72,6 +92,7 @@ export function OverviewView({
   onNavigate,
   onToast,
 }: OverviewViewProps) {
+  const theme = useTheme();
   const isOwner = effectiveUserRole(user) === 'Owner';
   const today = localISODate();
   const todayLabel = useMemo(
@@ -584,469 +605,698 @@ export function OverviewView({
     }
   };
 
+  const maxTopSkuQty = topSkus.length ? Math.max(...topSkus.map((s) => s.qty), 1) : 1;
+  const stockHealthPct = products.length
+    ? Math.max(0, Math.round(((products.length - metrics.low.length) / products.length) * 100))
+    : 100;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="text-xs font-medium text-[var(--ink-muted)]">
-            {storeConfig.name} · {isOwner ? 'Owner Control Centre' : 'Store Workspace'} · {todayLabel}
-          </div>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[var(--ink)]">
+    <Stack spacing={2.5}>
+      {/* Executive Store Pulse Banner */}
+      <Paper
+        variant="outlined"
+        sx={{
+          p: { xs: 2.25, sm: 3 },
+          borderRadius: 4,
+          background: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.09)} 0%, ${alpha(theme.palette.secondary.main, 0.06)} 55%, ${theme.palette.background.paper} 100%)`,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+        }}
+      >
+        <Box>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap",  mb: 0.75 }}>
+            <Chip
+              size="small"
+              color="primary"
+              label={isOwner ? 'Owner Control Centre' : 'Store Workspace'}
+              sx={{ height: 22, fontSize: 11 }}
+            />
+            <Chip
+              size="small"
+              variant="outlined"
+              color={waConnected ? 'success' : 'default'}
+              icon={<MessageCircle size={12} />}
+              label={waConnected ? 'WhatsApp Connected' : 'WhatsApp Offline'}
+              onClick={isOwner ? () => onNavigate('whatsapp') : undefined}
+              sx={{ height: 22, fontSize: 11 }}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+              {storeConfig.name} · {todayLabel}
+            </Typography>
+          </Stack>
+          <Typography variant="h5" sx={{ fontWeight: 800 }}>
             {isOwner ? 'Business Command Centre' : 'Store Overview'}
-          </h1>
-        </div>
-      </div>
+          </Typography>
+        </Box>
+
+        <Stack direction="row" spacing={1.25} useFlexGap sx={{ flexWrap: "wrap" }}>
+          <Button
+            variant="contained"
+            startIcon={<Receipt size={16} />}
+            onClick={() => onNavigate('sell')}
+          >
+            New POS Bill
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<CheckCircle2 size={16} />}
+            onClick={() => onNavigate('dayend')}
+          >
+            {dayStatus.closed ? 'Day Closed' : 'Close the Day'}
+          </Button>
+        </Stack>
+      </Paper>
 
       {/* Empty Store Onboarding */}
       {!loading && products.length === 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--accent)] bg-[var(--accent-soft)] p-4">
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)]" />
-            <div>
-              <div className="text-sm font-bold text-[var(--ink)]">
-                Your Cloud Store Database Is Ready
-              </div>
-              <p className="text-xs text-[var(--ink-muted)]">
-                Add your first product in Inventory or load starter Ladli Beauty cosmetics, bangles, promo coupons, and suppliers to begin immediately.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={handleSeedStore}
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-dark)] disabled:opacity-50"
-            >
-              {seeding ? 'Loading Sample Data…' : 'Load Sample Store Data'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('items')}
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold hover:border-[var(--accent)]"
-            >
-              Add Product Manually
-            </button>
-          </div>
-        </div>
+        <Alert
+          severity="info"
+          icon={<Sparkles size={20} />}
+          sx={{
+            borderRadius: 3.5,
+            border: `1px dashed ${theme.palette.primary.main}`,
+            bgcolor: alpha(theme.palette.primary.main, 0.06),
+            alignItems: 'center',
+          }}
+          action={
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+              <Button
+                size="small"
+                variant="contained"
+                disabled={seeding}
+                onClick={handleSeedStore}
+              >
+                {seeding ? 'Loading…' : 'Load Sample Store Data'}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => onNavigate('items')}
+              >
+                Add Product
+              </Button>
+            </Stack>
+          }
+        >
+          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+            Your Cloud Store Database Is Ready
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Add your first product in Inventory or load starter Ladli Beauty cosmetics, bangles, promo coupons, and suppliers to begin immediately.
+          </Typography>
+        </Alert>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Today&apos;s Net Sales
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {money(metrics.todaySales)}
-          </div>
-          <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-            {metrics.todayLines} item line(s)
-          </div>
-        </div>
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Bills Today
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {metrics.billCount}
-          </div>
-          <div className="tabular-nums mt-1 text-[11px] text-[var(--ink-muted)]">
-            Average bill {money(metrics.aov)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Gross Profit Estimate
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {metrics.costCoverage >= 0.999 ? money(metrics.grossProfit) : 'Incomplete'}
-          </div>
-          <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-            {metrics.costCoverage >= 0.999
-              ? 'Based on saved product costs'
-              : `${metrics.missingCostCount} line(s) missing cost`}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Inventory at Cost
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {money(metrics.stockValue)}
-          </div>
-          <div className="tabular-nums mt-1 text-[11px] text-[var(--ink-muted)]">
-            Retail value {money(metrics.retailValue)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Low / Out of Stock
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {metrics.low.length} / {metrics.out.length}
-          </div>
-          <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
-            Replenishment attention
-          </div>
-        </div>
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Active Bridal Bookings
-          </div>
-          <div className="tabular-nums mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
-            {metrics.activeBookings.length}
-          </div>
-          <div className="tabular-nums mt-1 text-[11px] text-[var(--ink-muted)]">
-            Pending balance {money(metrics.bookingDue)}
-          </div>
-        </div>
-      </div>
+      {/* KPI Grid */}
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' },
+          gap: 2,
+        }}
+      >
+        {[
+          {
+            label: "Today's Net Sales",
+            value: money(metrics.todaySales),
+            sub: `${metrics.todayLines} item line(s) billed`,
+            icon: IndianRupee,
+            color: theme.palette.primary.main,
+          },
+          {
+            label: 'Bills Today',
+            value: String(metrics.billCount),
+            sub: `Average bill ${money(metrics.aov)}`,
+            icon: Receipt,
+            color: theme.palette.secondary.main,
+          },
+          {
+            label: 'Gross Profit Estimate',
+            value: metrics.costCoverage >= 0.999 ? money(metrics.grossProfit) : 'Incomplete',
+            sub:
+              metrics.costCoverage >= 0.999
+                ? 'Based on saved product costs'
+                : `${metrics.missingCostCount} line(s) missing cost`,
+            icon: TrendingUp,
+            color: theme.palette.success.main,
+          },
+          {
+            label: 'Inventory at Cost',
+            value: money(metrics.stockValue),
+            sub: `Retail value ${money(metrics.retailValue)}`,
+            icon: Package,
+            color: theme.palette.primary.main,
+          },
+          {
+            label: 'Low / Out of Stock',
+            value: `${metrics.low.length} / ${metrics.out.length}`,
+            sub: `${stockHealthPct}% SKUs healthy`,
+            icon: AlertTriangle,
+            color: metrics.out.length > 0 ? theme.palette.error.main : theme.palette.warning.main,
+            progress: stockHealthPct,
+          },
+          {
+            label: 'Active Bridal Bookings',
+            value: String(metrics.activeBookings.length),
+            sub: `Pending balance ${money(metrics.bookingDue)}`,
+            icon: Gem,
+            color: theme.palette.secondary.main,
+          },
+        ].map((kpi) => {
+          const Icon = kpi.icon;
+          return (
+            <Card
+              key={kpi.label}
+              sx={{
+                '&:hover': {
+                  borderColor: alpha(kpi.color, 0.5),
+                  transform: 'translateY(-1px)',
+                },
+              }}
+            >
+              <CardContent sx={{ p: 2.25, '&:last-child': { pb: 2.25 } }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start", justifyContent: "space-between" }}>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: 10.5 }}
+                  >
+                    {kpi.label}
+                  </Typography>
+                  <Avatar
+                    variant="rounded"
+                    sx={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 2,
+                      bgcolor: alpha(kpi.color, 0.12),
+                      color: kpi.color,
+                    }}
+                  >
+                    <Icon size={15} />
+                  </Avatar>
+                </Stack>
+                <Typography
+                  variant="h5"
+                  className="tabular-nums"
+                  sx={{ fontWeight: 800, mt: 1, mb: 0.5, fontSize: { xs: '1.2rem', sm: '1.45rem' } }}
+                >
+                  {kpi.value}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" className="tabular-nums">
+                  {kpi.sub}
+                </Typography>
+                {typeof kpi.progress === 'number' && (
+                  <LinearProgress
+                    variant="determinate"
+                    value={kpi.progress}
+                    color={kpi.progress > 80 ? 'success' : kpi.progress > 50 ? 'warning' : 'error'}
+                    sx={{ mt: 1, height: 5, borderRadius: 4 }}
+                  />
+                )}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </Box>
 
       {/* Priority Action Centre */}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--ink)]">Priority Action Centre</h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Live database alerts, ordered by urgency
-            </p>
-          </div>
-          <span className="tabular-nums text-xs font-semibold text-[var(--ink-muted)]">
-            {alerts.length} action(s)
-          </span>
-        </div>
+      <Card>
+        <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+          <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between",  mb: 1.5 }}>
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Priority Action Centre
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Live database alerts, ordered by urgency
+              </Typography>
+            </Box>
+            <Chip
+              size="small"
+              label={`${alerts.length} action(s)`}
+              color={alerts.some((a) => a.level === 'high') ? 'error' : 'default'}
+              variant="outlined"
+            />
+          </Stack>
 
-        {alerts.length === 0 ? (
-          <div className="py-5 text-center text-xs text-[var(--ink-muted)]">
-            No urgent actions found. Store records currently show no outstanding operational alerts.
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border)]">
-            {alerts.map((a, idx) => (
-              <div
-                key={idx}
-                className="flex flex-wrap items-center justify-between gap-3 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-[11px] font-bold uppercase ${
-                        a.level === 'high'
-                          ? 'text-[var(--bad)]'
-                          : a.level === 'medium'
-                          ? 'text-[var(--warn)]'
-                          : 'text-[var(--accent)]'
-                      }`}
-                    >
-                      [{a.level}]
-                    </span>
-                    <span className="text-xs font-bold text-[var(--ink)]">{a.title}</span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{a.desc}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(a.route)}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] whitespace-nowrap"
+          {alerts.length === 0 ? (
+            <Alert severity="success" variant="outlined" sx={{ borderRadius: 2.5 }}>
+              No urgent actions found. Store records currently show no outstanding operational alerts.
+            </Alert>
+          ) : (
+            <Stack divider={<Divider flexItem />} spacing={0}>
+              {alerts.map((a, idx) => (
+                <Stack
+                  key={idx}
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1.5}
+                  sx={{ alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', py: 1.5 }}
                 >
-                  {a.action}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                      <Chip
+                        size="small"
+                        label={a.level.toUpperCase()}
+                        color={a.level === 'high' ? 'error' : a.level === 'medium' ? 'warning' : 'primary'}
+                        sx={{ height: 20, fontSize: 10 }}
+                      />
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        {a.title}
+                      </Typography>
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.4 }}>
+                      {a.desc}
+                    </Typography>
+                  </Box>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    endIcon={<ArrowRight size={14} />}
+                    onClick={() => onNavigate(a.route)}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    {a.action}
+                  </Button>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Owner Money Position */}
       {isOwner && ownerMoney && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ink)]">Money Position</h2>
-              <p className="text-xs text-[var(--ink-muted)]">
-                Owner-only view · live from Firestore opening balances, refunds and purchase dues
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('payments')}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--accent)] whitespace-nowrap"
-            >
-              Open Finance
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
-            {ownerMoney.cards.map(([label, val]) => (
-              <div
-                key={label}
-                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3"
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", mb: 2 }}>
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                <Avatar
+                  variant="rounded"
+                  sx={{
+                    width: 34,
+                    height: 34,
+                    bgcolor: alpha(theme.palette.primary.main, 0.12),
+                    color: 'primary.main',
+                  }}
+                >
+                  <Wallet size={17} />
+                </Avatar>
+                <Box>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                    Money Position
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Owner-only view · live from Firestore opening balances, refunds and purchase dues
+                  </Typography>
+                </Box>
+              </Stack>
+              <Button
+                size="small"
+                variant="outlined"
+                endIcon={<ArrowRight size={14} />}
+                onClick={() => onNavigate('payments')}
               >
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                  {label}
-                </div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-[var(--ink)]">
-                  {money(val)}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+                Open Finance
+              </Button>
+            </Stack>
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)', lg: 'repeat(7, 1fr)' },
+                gap: 1.5,
+              }}
+            >
+              {ownerMoney.cards.map(([label, val]) => (
+                <Paper
+                  key={label}
+                  variant="outlined"
+                  sx={{ p: 1.5, borderRadius: 2.5, bgcolor: 'background.default' }}
+                >
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: 10 }}
+                  >
+                    {label}
+                  </Typography>
+                  <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 800, mt: 0.5 }}>
+                    {money(val)}
+                  </Typography>
+                </Paper>
+              ))}
+            </Box>
+          </CardContent>
+        </Card>
       )}
 
       {/* Upcoming Birthdays & Anniversaries */}
       {upcomingCelebrations.length > 0 && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cake className="h-4 w-4 text-[var(--accent)]" />
-              <div>
-                <h2 className="text-sm font-bold text-[var(--ink)]">
-                  Upcoming Customer Celebrations (Next 7 Days)
-                </h2>
-                <p className="text-xs text-[var(--ink-muted)]">
-                  Send warm wishes and festive discounts via WhatsApp
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('customers')}
-              className="text-xs font-semibold text-[var(--accent)] hover:underline"
-            >
-              All Customers
-            </button>
-          </div>
-          <div className="divide-y divide-[var(--border)]">
-            {upcomingCelebrations.slice(0, 6).map((item) => {
-              const digits = item.phone.replace(/\D/g, '');
-              const when =
-                item.daysAway === 0
-                  ? 'Today'
-                  : item.daysAway === 1
-                  ? 'Tomorrow'
-                  : `In ${item.daysAway} days`;
-              const wishMsg = `Namaste ${item.name}! Wishing you a very Happy ${item.occasion} from ${storeConfig.name}! Visit us this week for a special boutique surprise.`;
-              const waHref =
-                digits.length >= 10
-                  ? `https://wa.me/91${digits.slice(-10)}?text=${encodeURIComponent(wishMsg)}`
-                  : '';
-              return (
-                <div key={item.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                  <div>
-                    <b className="text-[var(--ink)]">{item.name}</b> ·{' '}
-                    <span className="font-semibold text-[var(--accent)]">{item.occasion}</span>{' '}
-                    <span className="text-[var(--ink-muted)]">({when} · {item.mmdd})</span>
-                  </div>
-                  {waHref && (
-                    <div className="flex items-center gap-1.5">
-                      {waConnected && (
-                        <button
-                          type="button"
-                          disabled={sentWishIds.includes(item.id)}
-                          onClick={async () => {
-                            try {
-                              await sendWaDirectMessage({
-                                phone: item.phone,
-                                message: wishMsg,
-                                context: `${item.occasion} Wish`,
-                              });
-                              setSentWishIds((prev) => [...prev, item.id]);
-                              onToast(`Sent ${item.occasion} wish directly to ${item.name}`);
-                            } catch (err) {
-                              onToast(err instanceof Error ? err.message : 'Direct send failed');
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between",  mb: 1.5 }}>
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                <Avatar
+                  variant="rounded"
+                  sx={{
+                    width: 34,
+                    height: 34,
+                    bgcolor: alpha(theme.palette.primary.main, 0.12),
+                    color: 'primary.main',
+                  }}
+                >
+                  <Cake size={17} />
+                </Avatar>
+                <Box>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                    Upcoming Customer Celebrations (Next 7 Days)
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Send warm wishes and festive discounts via WhatsApp
+                  </Typography>
+                </Box>
+              </Stack>
+              <Button size="small" onClick={() => onNavigate('customers')}>
+                All Customers
+              </Button>
+            </Stack>
+            <Stack divider={<Divider flexItem />}>
+              {upcomingCelebrations.slice(0, 6).map((item) => {
+                const digits = item.phone.replace(/\D/g, '');
+                const when =
+                  item.daysAway === 0
+                    ? 'Today'
+                    : item.daysAway === 1
+                    ? 'Tomorrow'
+                    : `In ${item.daysAway} days`;
+                const wishMsg = `Namaste ${item.name}! Wishing you a very Happy ${item.occasion} from ${storeConfig.name}! Visit us this week for a special boutique surprise.`;
+                const waHref =
+                  digits.length >= 10
+                    ? `https://wa.me/91${digits.slice(-10)}?text=${encodeURIComponent(wishMsg)}`
+                    : '';
+                return (
+                  <Stack
+                    key={item.id}
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ alignItems: "center", justifyContent: "space-between",  py: 1.25 }}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        {item.name}{' '}
+                        <Chip
+                          size="small"
+                          label={item.occasion}
+                          color="primary"
+                          variant="outlined"
+                          sx={{ height: 19, fontSize: 10, ml: 0.5 }}
+                        />
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {when} · {item.mmdd}
+                      </Typography>
+                    </Box>
+                    {waHref && (
+                      <Stack direction="row" spacing={1}>
+                        {waConnected && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            disabled={sentWishIds.includes(item.id)}
+                            startIcon={<MessageCircle size={13} />}
+                            onClick={async () => {
+                              try {
+                                await sendWaDirectMessage({
+                                  phone: item.phone,
+                                  message: wishMsg,
+                                  context: `${item.occasion} Wish`,
+                                });
+                                setSentWishIds((prev) => [...prev, item.id]);
+                                onToast(`Sent ${item.occasion} wish directly to ${item.name}`);
+                              } catch (err) {
+                                onToast(err instanceof Error ? err.message : 'Direct send failed');
+                              }
+                            }}
+                          >
+                            {sentWishIds.includes(item.id) ? 'Sent' : 'Send Direct'}
+                          </Button>
+                        )}
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="success"
+                          component="a"
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          startIcon={<MessageCircle size={13} />}
                         >
-                          <MessageCircle className="h-3 w-3" />
-                          {sentWishIds.includes(item.id) ? 'Sent' : 'Send Direct'}
-                        </button>
-                      )}
-                      <a
-                        href={waHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:border-emerald-500 dark:text-emerald-400"
-                      >
-                        <MessageCircle className="h-3 w-3" />
-                        {waConnected ? 'wa.me' : 'Send Wish'}
-                      </a>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                          {waConnected ? 'wa.me' : 'Send Wish'}
+                        </Button>
+                      </Stack>
+                    )}
+                  </Stack>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
       )}
 
       {/* Sales Trend & Top SKUs */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ink)]">Sales Trend</h2>
-              <p className="text-xs text-[var(--ink-muted)]">Last 7 days</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('dash')}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--accent)]"
-            >
-              Analytics <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-          <div className="h-52">
-            <canvas ref={chartCanvasRef} />
-          </div>
-        </div>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' },
+          gap: 2,
+        }}
+      >
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between",  mb: 2 }}>
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                  Sales Trend
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Last 7 days revenue
+                </Typography>
+              </Box>
+              <Button
+                size="small"
+                variant="outlined"
+                endIcon={<ArrowRight size={13} />}
+                onClick={() => onNavigate('dash')}
+              >
+                Analytics
+              </Button>
+            </Stack>
+            <Box sx={{ height: 220 }}>
+              <canvas ref={chartCanvasRef} />
+            </Box>
+          </CardContent>
+        </Card>
 
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ink)]">Top-Selling SKUs</h2>
-              <p className="text-xs text-[var(--ink-muted)]">Units sold in the last 30 days</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('salesHistory')}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--accent)]"
-            >
-              Sales History <ArrowRight className="h-3 w-3" />
-            </button>
-          </div>
-          {topSkus.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--ink-muted)]">
-              No sales recorded in the last 30 days.
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--border)]">
-              {topSkus.map((x, i) => (
-                <div key={x.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
-                  <div className="min-w-0">
-                    <div className="truncate font-bold text-[var(--ink)]">
-                      {i + 1}. {x.name}
-                    </div>
-                    <div className="font-data text-[11px] text-[var(--ink-muted)]">
-                      SKU {x.id} · {money(x.value)}
-                    </div>
-                  </div>
-                  <b className="tabular-nums shrink-0 font-bold text-[var(--ink)]">
-                    {x.qty} units
-                  </b>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between",  mb: 2 }}>
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                  Top-Selling SKUs
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Units sold in the last 30 days
+                </Typography>
+              </Box>
+              <Button
+                size="small"
+                variant="outlined"
+                endIcon={<ArrowRight size={13} />}
+                onClick={() => onNavigate('salesHistory')}
+              >
+                Sales History
+              </Button>
+            </Stack>
+            {topSkus.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 5, textAlign: 'center' }}>
+                No sales recorded in the last 30 days.
+              </Typography>
+            ) : (
+              <Stack spacing={1.5}>
+                {topSkus.map((x, i) => (
+                  <Box key={x.id}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "space-between" }}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" noWrap sx={{ fontWeight: 700 }}>
+                          {i + 1}. {x.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" className="font-data">
+                          SKU {x.id} · {money(x.value)}
+                        </Typography>
+                      </Box>
+                      <Chip size="small" label={`${x.qty} units`} className="tabular-nums" />
+                    </Stack>
+                    <LinearProgress
+                      variant="determinate"
+                      value={Math.round((x.qty / maxTopSkuQty) * 100)}
+                      sx={{ mt: 0.75, height: 4, borderRadius: 4 }}
+                    />
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </CardContent>
+        </Card>
+      </Box>
 
       {/* Quick Actions */}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <div className="mb-3">
-          <h2 className="text-sm font-bold text-[var(--ink)]">Quick Actions</h2>
-          <p className="text-xs text-[var(--ink-muted)]">Common workflows</p>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
-          {[
-            { tab: 'sell' as TabId, icon: Receipt, title: 'New Bill', desc: 'Scan & checkout' },
-            { tab: 'items' as TabId, icon: Package, title: 'Products & SKUs', desc: 'Add & print labels' },
-            { tab: 'returns' as TabId, icon: RotateCcw, title: 'Returns & Credits', desc: 'Refund & restock' },
-            { tab: 'offers' as TabId, icon: Ticket, title: 'Offers & Coupons', desc: 'Festival promos' },
-            { tab: 'purchases' as TabId, icon: Download, title: 'Record Purchase', desc: 'Supplier invoice' },
-            { tab: 'stockAudit' as TabId, icon: ClipboardCheck, title: 'Stock Count', desc: 'Reconcile shelf' },
-            { tab: 'bookings' as TabId, icon: Gem, title: 'Bridal Studio', desc: 'Orders & rentals' },
-            { tab: 'customers' as TabId, icon: Heart, title: 'Customers', desc: 'Profiles & loyalty' },
-            ...(isOwner
-              ? [
-                  { tab: 'payments' as TabId, icon: IndianRupee, title: 'Finance', desc: 'Ledgers & reports' },
-                  { tab: 'capital' as TabId, icon: Landmark, title: 'Capital', desc: 'Partners & loans' },
-                ]
-              : []),
-            { tab: 'reports' as TabId, icon: FileBarChart, title: 'Reports', desc: 'Exports & backup' },
-            { tab: 'dayend' as TabId, icon: CheckCircle2, title: 'Close the Day', desc: 'Cash & UPI tally' },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.tab}
-                type="button"
-                onClick={() => onNavigate(item.tab)}
-                className="flex flex-col items-start rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg)]"
-              >
-                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
-                  <Icon className="h-4 w-4" />
-                </div>
-                <div className="mt-2 text-xs font-bold text-[var(--ink)]">{item.title}</div>
-                <div className="text-[11px] text-[var(--ink-muted)]">{item.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <Card>
+        <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+              Quick Actions
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              Common store workflows
+            </Typography>
+          </Box>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)', lg: 'repeat(6, 1fr)' },
+              gap: 1.5,
+            }}
+          >
+            {[
+              { tab: 'sell' as TabId, icon: Receipt, title: 'New Bill', desc: 'Scan & checkout' },
+              { tab: 'items' as TabId, icon: Package, title: 'Products & SKUs', desc: 'Add & print labels' },
+              { tab: 'returns' as TabId, icon: RotateCcw, title: 'Returns & Credits', desc: 'Refund & restock' },
+              { tab: 'offers' as TabId, icon: Ticket, title: 'Offers & Coupons', desc: 'Festival promos' },
+              { tab: 'purchases' as TabId, icon: Download, title: 'Record Purchase', desc: 'Supplier invoice' },
+              { tab: 'stockAudit' as TabId, icon: ClipboardCheck, title: 'Stock Count', desc: 'Reconcile shelf' },
+              { tab: 'bookings' as TabId, icon: Gem, title: 'Bridal Studio', desc: 'Orders & rentals' },
+              { tab: 'customers' as TabId, icon: Heart, title: 'Customers', desc: 'Profiles & loyalty' },
+              ...(isOwner
+                ? [
+                    { tab: 'payments' as TabId, icon: IndianRupee, title: 'Finance', desc: 'Ledgers & reports' },
+                    { tab: 'capital' as TabId, icon: Landmark, title: 'Capital', desc: 'Partners & loans' },
+                  ]
+                : []),
+              { tab: 'reports' as TabId, icon: FileBarChart, title: 'Reports', desc: 'Exports & backup' },
+              { tab: 'dayend' as TabId, icon: CheckCircle2, title: 'Close the Day', desc: 'Cash & UPI tally' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <Card
+                  key={item.tab}
+                  sx={{
+                    borderRadius: 3,
+                    '&:hover': {
+                      borderColor: 'primary.main',
+                      bgcolor: alpha(theme.palette.primary.main, 0.03),
+                    },
+                  }}
+                >
+                  <CardActionArea onClick={() => onNavigate(item.tab)} sx={{ p: 1.75, height: '100%' }}>
+                    <Avatar
+                      variant="rounded"
+                      sx={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 2,
+                        bgcolor: alpha(theme.palette.primary.main, 0.12),
+                        color: 'primary.main',
+                      }}
+                    >
+                      <Icon size={16} />
+                    </Avatar>
+                    <Typography variant="body2" sx={{ fontWeight: 700, mt: 1.25 }}>
+                      {item.title}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {item.desc}
+                    </Typography>
+                  </CardActionArea>
+                </Card>
+              );
+            })}
+          </Box>
+        </CardContent>
+      </Card>
 
       {/* Inventory Health & Store Operations Queue */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[var(--ink)]">Inventory Health</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('items')}
-              className="text-xs font-semibold text-[var(--accent)] hover:underline"
-            >
-              Open Inventory
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[11px] text-[var(--ink-muted)]">Active SKUs</div>
-              <div className="tabular-nums mt-0.5 text-base font-bold">{products.length}</div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[11px] text-[var(--ink-muted)]">Stock Units</div>
-              <div className="tabular-nums mt-0.5 text-base font-bold">
-                {sum(products, (x) => Number(x.stock) || 0).toLocaleString('en-IN')}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[11px] text-[var(--ink-muted)]">Low Stock</div>
-              <div className="tabular-nums mt-0.5 text-base font-bold">{metrics.low.length}</div>
-            </div>
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3">
-              <div className="text-[11px] text-[var(--ink-muted)]">Expired / Expiring Soon</div>
-              <div className="tabular-nums mt-0.5 text-base font-bold">
-                {metrics.expired.length} / {metrics.expiring.length}
-              </div>
-            </div>
-          </div>
-        </div>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' },
+          gap: 2,
+        }}
+      >
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between",  mb: 2 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Inventory Health
+              </Typography>
+              <Button size="small" onClick={() => onNavigate('items')}>
+                Open Inventory
+              </Button>
+            </Stack>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1.5 }}>
+              {[
+                { label: 'Active SKUs', value: String(products.length) },
+                { label: 'Stock Units', value: sum(products, (x) => Number(x.stock) || 0).toLocaleString('en-IN') },
+                { label: 'Low Stock', value: String(metrics.low.length) },
+                { label: 'Expired / Expiring Soon', value: `${metrics.expired.length} / ${metrics.expiring.length}` },
+              ].map((stat) => (
+                <Paper
+                  key={stat.label}
+                  variant="outlined"
+                  sx={{ p: 1.5, borderRadius: 2.5, bgcolor: 'background.default' }}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    {stat.label}
+                  </Typography>
+                  <Typography variant="subtitle1" className="tabular-nums" sx={{ fontWeight: 800, mt: 0.25 }}>
+                    {stat.value}
+                  </Typography>
+                </Paper>
+              ))}
+            </Box>
+          </CardContent>
+        </Card>
 
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-          <h2 className="mb-3 text-sm font-bold text-[var(--ink)]">Store Operations Queue</h2>
-          <div className="divide-y divide-[var(--border)] text-xs">
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-[var(--ink-muted)]">Label print queue</span>
-              <b className="tabular-nums">{labelCount}</b>
-            </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-[var(--ink-muted)]">Active Store Credits</span>
-              <b className="tabular-nums">{metrics.unredeemedCredits.length}</b>
-            </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-[var(--ink-muted)]">Active bridal bookings</span>
-              <b className="tabular-nums">{metrics.activeBookings.length}</b>
-            </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-[var(--ink-muted)]">Supplier purchase entries</span>
-              <b className="tabular-nums">{purchases.length}</b>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+        <Card>
+          <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 1.5 }}>
+              Store Operations Queue
+            </Typography>
+            <Stack divider={<Divider flexItem />}>
+              {[
+                { label: 'Label print queue', val: labelCount },
+                { label: 'Active Store Credits', val: metrics.unredeemedCredits.length },
+                { label: 'Active bridal bookings', val: metrics.activeBookings.length },
+                { label: 'Supplier purchase entries', val: purchases.length },
+              ].map((row) => (
+                <Stack
+                  key={row.label}
+                  direction="row"
+                  sx={{ alignItems: "center", justifyContent: "space-between",  py: 1.4 }}
+                >
+                  <Typography variant="body2" color="text.secondary">
+                    {row.label}
+                  </Typography>
+                  <Chip size="small" label={row.val} className="tabular-nums" />
+                </Stack>
+              ))}
+            </Stack>
+          </CardContent>
+        </Card>
+      </Box>
+    </Stack>
   );
 }
