@@ -1201,15 +1201,41 @@ export async function completeSaleTransaction(
         });
       }
 
-      const factor = subtotal > 0 ? Math.max(0, (subtotal - discountTotal) / subtotal) : 1;
+      // Allocate discounts proportionally to each line's margin headroom so no item drops below buy price
+      const lineFloors = payload.lines.map((line) => {
+        const itemSnap = productSnaps.get(sanitizeId(line.itemId));
+        const costEach = Math.max(0, Number(line.costEach ?? itemSnap?.costEach ?? 0));
+        const rawLine = Number((Number(line.qty) * Number(line.price)).toFixed(2));
+        const minLine = Number((Number(line.qty) * costEach).toFixed(2));
+        const headroom = Math.max(0, Number((rawLine - minLine).toFixed(2)));
+        return { rawLine, minLine, headroom, costEach, itemSnap };
+      });
+      const totalHeadroom = Number(
+        lineFloors.reduce((acc, x) => acc + x.headroom, 0).toFixed(2)
+      );
+      if (discountTotal > totalHeadroom + 0.05) {
+        throw new Error(
+          `Discount (${discountTotal}) exceeds profit margin headroom (${totalHeadroom}). Total cannot go below buy price.`
+        );
+      }
+
+      let remainingDisc = discountTotal;
+      const lineNets = lineFloors.map((lf, idx) => {
+        if (discountTotal <= 0 || totalHeadroom <= 0) return lf.rawLine;
+        const rawShare =
+          idx === lineFloors.length - 1
+            ? remainingDisc
+            : Number(((discountTotal * lf.headroom) / totalHeadroom).toFixed(2));
+        const clampedDisc = Math.min(lf.headroom, Math.max(0, rawShare));
+        remainingDisc = Number((remainingDisc - clampedDisc).toFixed(2));
+        return Math.max(lf.minLine, Number((lf.rawLine - clampedDisc).toFixed(2)));
+      });
+
       payload.lines.forEach((line, idx) => {
         const lineId = sanitizeId(`${billNo}_L${idx + 1}_${uid().slice(-4)}`);
-        const itemSnap = productSnaps.get(sanitizeId(line.itemId));
-        const rawLine = Number(line.qty) * Number(line.price);
-        const lineNet =
-          idx === payload.lines.length - 1 && payload.lines.length === 1
-            ? netBillTotal
-            : Number((rawLine * factor).toFixed(2));
+        const lf = lineFloors[idx];
+        const itemSnap = lf.itemSnap;
+        const lineNet = lineNets[idx] ?? lf.rawLine;
         const gstRate = Math.max(0, Number(line.gstRate ?? itemSnap?.gstRate ?? 0));
         const gstAmount =
           line.gstAmount !== undefined
@@ -3395,4 +3421,41 @@ export async function compressProductImage(file: File): Promise<string> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function saveCollectionDocDb(
+  user: UserSession,
+  collectionName: string,
+  docId: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  if (!isPrimaryOwnerSession(user)) {
+    throw new Error('Only the Store Owner can edit database records directly.');
+  }
+  const cleanCol = sanitizeId(collectionName);
+  const cleanId = sanitizeId(docId);
+  if (!cleanCol || !cleanId) {
+    throw new Error('Collection name and document ID are required.');
+  }
+  const payload = { ...data, updatedAt: serverTimestamp() };
+  delete (payload as { id?: unknown }).id;
+  await setDoc(doc(db, cleanCol, cleanId), payload, { merge: false });
+  await logActivityDb(user, 'Database Record Updated', `${cleanCol}/${cleanId}`);
+}
+
+export async function deleteCollectionDocDb(
+  user: UserSession,
+  collectionName: string,
+  docId: string
+): Promise<void> {
+  if (!isPrimaryOwnerSession(user)) {
+    throw new Error('Only the Store Owner can delete database records.');
+  }
+  const cleanCol = sanitizeId(collectionName);
+  const cleanId = sanitizeId(docId);
+  if (!cleanCol || !cleanId) {
+    throw new Error('Collection name and document ID are required.');
+  }
+  await deleteDoc(doc(db, cleanCol, cleanId));
+  await logActivityDb(user, 'Database Record Deleted', `${cleanCol}/${cleanId}`);
 }

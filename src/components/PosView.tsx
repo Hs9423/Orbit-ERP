@@ -269,7 +269,22 @@ export function PosView({
     [filteredCatalogAll, showAllCatalog]
   );
 
+  const [customerPaidInput, setCustomerPaidInput] = useState<string>('');
+
+  const costLookup = useMemo(
+    () => Object.fromEntries(allProducts.map((p) => [p.id, Math.max(0, Number(p.purchasePrice) || 0)])),
+    [allProducts]
+  );
+
   const billSubtotal = useMemo(() => sum(bill, (l) => l.qty * l.price), [bill]);
+
+  const minBuyFloorTotal = useMemo(
+    () =>
+      Number(
+        sum(bill, (l) => Number(l.qty) * (costLookup[l.itemId] ?? 0)).toFixed(2)
+      ),
+    [bill, costLookup]
+  );
 
   const couponDiscount = useMemo(() => {
     if (!appliedCoupon) return 0;
@@ -329,6 +344,37 @@ export function PosView({
     0,
     Number((billSubtotal - totalDiscount + gstSummary.exclusiveExtra).toFixed(2))
   );
+
+  const belowBuyFloor = bill.length > 0 && billTotal < minBuyFloorTotal - 0.01;
+
+  const lineDiscountMap = useMemo(() => {
+    const map = new Map<number, { disc: number; net: number; minLine: number }>();
+    if (!bill.length) return map;
+    const floors = bill.map((l) => {
+      const costEach = costLookup[l.itemId] ?? 0;
+      const rawLine = Number((Number(l.qty) * Number(l.price)).toFixed(2));
+      const minLine = Number((Number(l.qty) * costEach).toFixed(2));
+      const headroom = Math.max(0, Number((rawLine - minLine).toFixed(2)));
+      return { rawLine, minLine, headroom };
+    });
+    const totalHeadroom = Number(floors.reduce((acc, f) => acc + f.headroom, 0).toFixed(2));
+    let remainingDisc = Math.min(totalDiscount, totalHeadroom);
+    floors.forEach((f, idx) => {
+      const disc =
+        totalDiscount <= 0 || totalHeadroom <= 0
+          ? 0
+          : idx === floors.length - 1
+          ? Math.min(f.headroom, Math.max(0, Number(remainingDisc.toFixed(2))))
+          : Math.min(f.headroom, Number(((totalDiscount * f.headroom) / totalHeadroom).toFixed(2)));
+      remainingDisc = Number((remainingDisc - disc).toFixed(2));
+      map.set(idx, {
+        disc,
+        net: Math.max(f.minLine, Number((f.rawLine - disc).toFixed(2))),
+        minLine: f.minLine,
+      });
+    });
+    return map;
+  }, [bill, costLookup, totalDiscount]);
 
   useEffect(() => {
     setCashPaid(String(billTotal));
@@ -539,6 +585,8 @@ export function PosView({
       setCustomerPhone('');
       setAppliedCoupon(null);
       setManualDiscount('0');
+      setCustomerPaidInput('');
+      setCustomerPaidInput('');
       setSelectedCreditId('');
       setRedeemLoyalty(false);
       onToast('Bill parked in Cloud Database (visible across counters)');
@@ -588,8 +636,11 @@ export function PosView({
     if (belowFloor.length && !isOwnerRole) {
       return onToast('One or more prices are below minimum. Owner approval is required.');
     }
-
-    const costLookup = Object.fromEntries(allProducts.map((p) => [p.id, Number(p.purchasePrice) || 0]));
+    if (belowBuyFloor) {
+      return onToast(
+        `Net bill (${money(billTotal)}) cannot go below total buy price (${money(minBuyFloorTotal)})`
+      );
+    }
 
     const salePayload: SalePayload = {
       billNo: bNo,
@@ -694,6 +745,8 @@ export function PosView({
       setCustomerPhone('');
       setAppliedCoupon(null);
       setManualDiscount('0');
+      setCustomerPaidInput('');
+      setCustomerPaidInput('');
       setSelectedCreditId('');
       setRedeemLoyalty(false);
       setCashTendered('');
@@ -1465,6 +1518,7 @@ export function PosView({
                         setBill([]);
                         setAppliedCoupon(null);
                         setManualDiscount('0');
+      setCustomerPaidInput('');
                         setSelectedCreditId('');
                         setRedeemLoyalty(false);
                         setClearConfirm(false);
@@ -1584,9 +1638,16 @@ export function PosView({
                           />
                         </label>
                       </div>
-                      <b className="tabular-nums text-sm font-bold text-[var(--ink)]">
-                        {money(line.qty * line.price)}
-                      </b>
+                      <div className="text-right">
+                        <b className="tabular-nums text-sm font-bold text-[var(--ink)]">
+                          {money(lineDiscountMap.get(idx)?.net ?? line.qty * line.price)}
+                        </b>
+                        {(lineDiscountMap.get(idx)?.disc || 0) > 0 && (
+                          <div className="tabular-nums text-[10px] font-semibold text-[var(--ok)]">
+                            Disc -{money(lineDiscountMap.get(idx)?.disc || 0)}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1626,7 +1687,36 @@ export function PosView({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] font-semibold text-[var(--ink-muted)]">
+                      Customer Paid (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={minBuyFloorTotal}
+                      step="1"
+                      placeholder={String(billTotal)}
+                      value={customerPaidInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCustomerPaidInput(raw);
+                        if (!raw.trim()) {
+                          setManualDiscount('0');
+                          return;
+                        }
+                        const paidVal = Number(raw);
+                        if (!Number.isFinite(paidVal) || paidVal < 0) return;
+                        const baseBeforeManual = Math.max(
+                          0,
+                          billSubtotal - couponDiscount - loyaltyDiscountAmt - creditApplied + gstSummary.exclusiveExtra
+                        );
+                        const neededDisc = Math.max(0, Number((baseBeforeManual - paidVal).toFixed(2)));
+                        setManualDiscount(String(neededDisc));
+                      }}
+                      className="tabular-nums w-full rounded-md px-2 py-1 text-xs font-bold text-[var(--accent)]"
+                    />
+                  </div>
                   <div>
                     <label className="mb-0.5 block text-[10px] font-semibold text-[var(--ink-muted)]">
                       Extra Discount (₹)
@@ -1636,7 +1726,10 @@ export function PosView({
                       min="0"
                       step="1"
                       value={manualDiscount}
-                      onChange={(e) => setManualDiscount(e.target.value)}
+                      onChange={(e) => {
+                        setCustomerPaidInput('');
+                        setManualDiscount(e.target.value);
+                      }}
                       className="tabular-nums w-full rounded-md px-2 py-1 text-xs"
                     />
                   </div>
@@ -1664,6 +1757,19 @@ export function PosView({
                     </select>
                   </div>
                 </div>
+                {bill.length > 0 && (
+                  <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
+                    <span>Min Buy Price Floor (all items):</span>
+                    <b className={`tabular-nums ${belowBuyFloor ? 'text-[var(--bad)]' : ''}`}>
+                      {money(minBuyFloorTotal)}
+                    </b>
+                  </div>
+                )}
+                {belowBuyFloor && (
+                  <div className="rounded-md border border-[var(--bad)] bg-red-50 px-2 py-1.5 text-[11px] font-semibold text-[var(--bad)] dark:bg-red-950/30">
+                    Total ({money(billTotal)}) cannot be less than total buy price ({money(minBuyFloorTotal)}).
+                  </div>
+                )}
               </div>
 
               {/* Customer Lookup & Loyalty Redemption */}

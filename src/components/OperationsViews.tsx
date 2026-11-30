@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Chart from 'chart.js/auto';
 import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  InputAdornment,
+  MenuItem,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import {
   ArrowRight,
   Ban,
   Check,
@@ -15,6 +34,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
@@ -63,6 +83,8 @@ import { formatAccountHandle, resolveAuthEmail } from '../lib/firebase';
 import {
   adjustCustomerPointsDb,
   createStaffAccountByOwnerDb,
+  deleteCollectionDocDb,
+  saveCollectionDocDb,
   deleteBookingDb,
   deletePurchaseDb,
   deleteSupplierDb,
@@ -3823,6 +3845,12 @@ export function DbViewerView({ user, onToast }: OpsProps) {
   const [tbl, setTbl] = useState('products');
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState('');
+  const [editRow, setEditRow] = useState<{ id: string; jsonText: string } | null>(null);
+  const [editError, setEditError] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(
     async (forceRefresh = false) => {
@@ -3847,85 +3875,291 @@ export function DbViewerView({ user, onToast }: OpsProps) {
     load(false);
   }, [load]);
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
+  }, [rows, search]);
+
+  const keys = useMemo(() => {
+    if (!filteredRows.length) return [];
+    const allKeys = new Set<string>();
+    filteredRows.slice(0, 25).forEach((r) => {
+      Object.keys(r).forEach((k) => {
+        if (!['accessEmails', 'createdAt', 'updatedAt'].includes(k)) allKeys.add(k);
+      });
+    });
+    const list = Array.from(allKeys);
+    return ['id', ...list.filter((k) => k !== 'id')].filter((k) => allKeys.has(k));
+  }, [filteredRows]);
+
   if (!isOwnerUi) {
     return (
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
-        <h2 className="text-base font-bold">Owner access required</h2>
-      </div>
+      <Card>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Owner access required
+          </Typography>
+        </CardContent>
+      </Card>
     );
   }
 
-  const keys = rows.length
-    ? Object.keys(rows[0]).filter((k) => !['accessEmails', 'createdAt', 'updatedAt'].includes(k))
-    : [];
+  const handleSaveEdit = async () => {
+    if (!editRow) return;
+    setEditError('');
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(editRow.jsonText) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Document must be a JSON object.');
+      }
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Invalid JSON');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await saveCollectionDocDb(user, tbl, editRow.id, parsed);
+      onToast(`Updated ${tbl}/${editRow.id}`);
+      setEditRow(null);
+      await load(true);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteCollectionDocDb(user, tbl, deleteTarget.id);
+      onToast(`Deleted ${tbl}/${deleteTarget.id}`);
+      setDeleteTarget(null);
+      await load(true);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Delete failed');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">
-        Live Cloudflare D1 Viewer
-      </h1>
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-        <div className="mb-3 flex gap-2">
-          <select
-            value={tbl}
-            onChange={(e) => setTbl(e.target.value)}
-            className="flex-1 rounded-lg px-3 py-2 text-xs font-semibold"
+    <Stack spacing={2}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}>
+        <Box>
+          <Typography variant="h5" sx={{ fontWeight: 800 }}>
+            Cloudflare D1 Database Explorer
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Inspect, search, edit JSON, export, or delete any record in ladli-beauty-db
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1}>
+          <Chip size="small" color="primary" label={`${filteredRows.length} / ${rows.length} rows`} />
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Download size={14} />}
+            disabled={filteredRows.length === 0}
+            onClick={() => {
+              downloadJson(`${tbl}-${localISODate()}.json`, filteredRows);
+              onToast(`Exported ${filteredRows.length} ${tbl} record(s)`);
+            }}
           >
-            {FIRESTORE_COLLECTIONS.map((c) => (
-              <option key={c.name} value={c.name}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => load(true)}
-            className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-          >
-            {loading ? 'Loading…' : 'Refresh'}
-          </button>
-        </div>
+            Export JSON
+          </Button>
+        </Stack>
+      </Stack>
 
-        {rows.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--ink-muted)]">Empty collection</div>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-[var(--border)]">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
-                <tr>
-                  {keys.map((k) => (
-                    <th key={k} className="whitespace-nowrap px-3 py-2">
-                      {k}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {rows.slice(0, 100).map((row, ri) => (
-                  <tr key={ri}>
-                    {keys.map((k) => {
-                      const val = row[k];
-                      const display =
-                        k === 'image' && typeof val === 'string' && val.length > 40
-                          ? '[base64 image]'
-                          : typeof val === 'object' && val !== null
-                          ? JSON.stringify(val)
-                          : String(val ?? '');
-                      return (
-                        <td key={k} className="max-w-[240px] truncate px-3 py-2">
-                          {display}
-                        </td>
-                      );
-                    })}
+      <Card>
+        <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mb: 2 }}>
+            <TextField
+              select
+              size="small"
+              label="Collection"
+              value={tbl}
+              onChange={(e) => {
+                setTbl(e.target.value);
+                setSearch('');
+              }}
+              sx={{ minWidth: { sm: 220 } }}
+            >
+              {FIRESTORE_COLLECTIONS.map((c) => (
+                <MenuItem key={c.name} value={c.name}>
+                  {c.name} {c.ownerOnly ? '(Owner)' : ''}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              size="small"
+              fullWidth
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search in ${tbl} by ID, name, billNo, phone, SKU…`}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <Search size={15} />
+                    </InputAdornment>
+                  ),
+                  endAdornment: search ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setSearch('')}>
+                        <X size={14} />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : null,
+                },
+              }}
+            />
+
+            <Button
+              variant="contained"
+              disabled={loading}
+              startIcon={<RefreshCw size={14} />}
+              onClick={() => load(true)}
+              sx={{ flexShrink: 0 }}
+            >
+              {loading ? 'Loading…' : 'Refresh'}
+            </Button>
+          </Stack>
+
+          {filteredRows.length === 0 ? (
+            <Alert severity="info" variant="outlined" sx={{ borderRadius: 2.5 }}>
+              {rows.length === 0 ? `No records in ${tbl}.` : 'No matching records for your search.'}
+            </Alert>
+          ) : (
+            <Box sx={{ overflowX: 'auto', borderRadius: 2.5, border: 1, borderColor: 'divider', maxHeight: 540 }}>
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[var(--bg)] text-[10px] uppercase text-[var(--ink-muted)]">
+                  <tr>
+                    <th className="whitespace-nowrap px-3 py-2.5">Actions</th>
+                    {keys.map((k) => (
+                      <th key={k} className="whitespace-nowrap px-3 py-2.5">
+                        {k}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {filteredRows.slice(0, 150).map((row, ri) => {
+                    const rowId = String(row.id ?? row.lineId ?? row.billNo ?? ri);
+                    const rowLabel = String(row.name || row.itemName || row.billNo || row.customerName || rowId);
+                    return (
+                      <tr key={rowId + '_' + ri} className="hover:bg-[var(--bg)]/60">
+                        <td className="whitespace-nowrap px-2 py-1.5">
+                          <Stack direction="row" spacing={0.5}>
+                            <Tooltip title="View / Edit JSON">
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                onClick={() => {
+                                  setEditError('');
+                                  setEditRow({
+                                    id: rowId,
+                                    jsonText: JSON.stringify(row, null, 2),
+                                  });
+                                }}
+                              >
+                                <Pencil size={14} />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Delete Record">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => setDeleteTarget({ id: rowId, label: rowLabel })}
+                              >
+                                <Trash2 size={14} />
+                              </IconButton>
+                            </Tooltip>
+                          </Stack>
+                        </td>
+                        {keys.map((k) => {
+                          const val = row[k];
+                          const display =
+                            k === 'image' && typeof val === 'string' && val.length > 40
+                              ? '[base64 image]'
+                              : typeof val === 'object' && val !== null
+                              ? JSON.stringify(val)
+                              : String(val ?? '');
+                          return (
+                            <td key={k} className="max-w-[240px] truncate px-3 py-2 font-data">
+                              {display}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Box>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Edit JSON Dialog */}
+      <Dialog open={Boolean(editRow)} onClose={() => setEditRow(null)} fullWidth maxWidth="md">
+        <DialogTitle sx={{ fontWeight: 800 }}>
+          Edit Record: {tbl} / {editRow?.id}
+        </DialogTitle>
+        <DialogContent dividers>
+          {editError && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {editError}
+            </Alert>
+          )}
+          <TextField
+            multiline
+            fullWidth
+            minRows={14}
+            maxRows={22}
+            value={editRow?.jsonText || ''}
+            onChange={(e) =>
+              setEditRow((prev) => (prev ? { ...prev, jsonText: e.target.value } : null))
+            }
+            slotProps={{
+              input: {
+                sx: { fontFamily: 'JetBrains Mono, monospace', fontSize: 12 },
+              },
+            }}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setEditRow(null)} disabled={savingEdit}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleSaveEdit} disabled={savingEdit}>
+            {savingEdit ? 'Saving…' : 'Save to D1'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800 }}>Delete Database Record?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Permanently delete <strong>{deleteTarget?.label}</strong> (<span className="font-data">{tbl}/{deleteTarget?.id}</span>) from Cloudflare D1? This cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setDeleteTarget(null)} disabled={deleting}>
+            Cancel
+          </Button>
+          <Button variant="contained" color="error" onClick={handleConfirmDelete} disabled={deleting}>
+            {deleting ? 'Deleting…' : 'Delete Permanently'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Stack>
   );
 }
 
